@@ -3806,7 +3806,7 @@ function renderSetup() {
     return old;
   }
 
-  $('#sSave').onclick = () => { applyForm(true); toast('已保存'); };
+  $('#sSave').onclick = () => { applyForm(true); toast('已保存'); renderSetup(); };
   $('#sTest').onclick = async () => {
     $('#sTestOut').innerHTML = '<small>测试中…</small>';
     const bak = applyForm(false);
