@@ -1,0 +1,6 @@
+﻿data/
+restore-words.json
+app.backup-*.js
+*.backup-*.js
+.DS_Store
+Thumbs.db
