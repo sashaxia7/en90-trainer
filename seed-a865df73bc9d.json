@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-20T07:26:34.468Z",
+  "savedAt": "2026-12-20T08:16:55.083Z",
   "device": "pc",
   "settings": {
     "baseUrl": "https://api.deepseek.com",
@@ -1470,7 +1470,12 @@
       "day": 7,
       "counts": {
         "t": 1,
-        "s": 3
+        "s": 3,
+        "l": 2,
+        "v": 2,
+        "m": 2,
+        "p": 1,
+        "a": 1
       },
       "done": {
         "a": true
@@ -1870,6 +1875,60 @@
       "speak": {
         "ok": 5,
         "bad": 17
+      },
+      "listenTest": {
+        "hit": 8,
+        "total": 8,
+        "pass": true
+      },
+      "vocabReview": {
+        "ok": 8,
+        "bad": 0
+      },
+      "extraP": {
+        "at": "16:15:56",
+        "items": [
+          {
+            "en": "You're saying the launch date is fixed",
+            "first": 2328,
+            "best": 427
+          },
+          {
+            "en": "The real constraint here is certification",
+            "first": 1566,
+            "best": 344
+          },
+          {
+            "en": "So the priority is A, not B",
+            "first": 888,
+            "best": 23
+          },
+          {
+            "en": "Did I miss anything",
+            "first": 1019,
+            "best": 96
+          },
+          {
+            "en": "What's your target price",
+            "first": 4,
+            "best": 4
+          },
+          {
+            "en": "That price isn't achievable at that volume",
+            "first": 1026,
+            "best": 124
+          }
+        ]
+      },
+      "a": {
+        "rate": 65.22329921188513,
+        "instant": 12,
+        "total": 12,
+        "median": 353,
+        "totalSec": 11,
+        "stuck": [],
+        "level": null,
+        "thr": 4000
       }
     }
   },
@@ -1900,19 +1959,19 @@
     },
     "So the priority is A, not B": {
       "zh": "优先级是 A 不是 B",
-      "seen": 4,
-      "pass": 1,
+      "seen": 5,
+      "pass": 2,
       "miss": 3,
       "added": "2026-12-15",
-      "due": "2026-12-20"
+      "due": "2026-12-23"
     },
     "You're saying the launch date is fixed": {
       "zh": "你是说上市日期是死的",
-      "seen": 4,
-      "pass": 0,
+      "seen": 5,
+      "pass": 1,
       "miss": 4,
       "added": "2026-12-15",
-      "due": "2026-12-19"
+      "due": "2026-12-21"
     },
     "Two things I heard: X and Y": {
       "zh": "我听到两点：X 和 Y",
@@ -1924,11 +1983,11 @@
     },
     "The real constraint here is certification": {
       "zh": "真正的约束是认证",
-      "seen": 3,
-      "pass": 0,
+      "seen": 4,
+      "pass": 1,
       "miss": 3,
       "added": "2026-12-15",
-      "due": "2026-12-19"
+      "due": "2026-12-21"
     },
     "So the volume is firm, the color isn't": {
       "zh": "量是确定的，颜色不是",
@@ -1964,11 +2023,11 @@
     },
     "Did I miss anything": {
       "zh": "我漏了什么吗",
-      "seen": 2,
-      "pass": 0,
+      "seen": 3,
+      "pass": 1,
       "miss": 2,
       "added": "2026-12-15",
-      "due": "2026-12-20"
+      "due": "2026-12-21"
     },
     "What's your target price": {
       "zh": "你的目标价是多少",
@@ -2603,6 +2662,54 @@
     "territory": {
       "k": 1,
       "u": 0
+    },
+    "channel policy": {
+      "k": 1,
+      "u": 0
+    },
+    "repeat purchase": {
+      "k": 1,
+      "u": 0
+    },
+    "brand story": {
+      "k": 1,
+      "u": 0
+    },
+    "roadmap": {
+      "k": 1,
+      "u": 0
+    },
+    "spot check": {
+      "k": 1,
+      "u": 0
+    },
+    "drop test": {
+      "k": 1,
+      "u": 0
+    },
+    "field failure": {
+      "k": 1,
+      "u": 0
+    },
+    "exclusivity fee": {
+      "k": 1,
+      "u": 0
+    },
+    "sell-in": {
+      "k": 1,
+      "u": 0
+    },
+    "list price": {
+      "k": 1,
+      "u": 0
+    },
+    "price gap": {
+      "k": 1,
+      "u": 0
+    },
+    "hard date": {
+      "k": 1,
+      "u": 0
     }
   },
   "gloss": {
@@ -2683,23 +2790,23 @@
       "w": "pull",
       "sent": "can you pull that in by two weeks",
       "add": "2026-12-15",
-      "seen": 4,
-      "ok": 2,
+      "seen": 5,
+      "ok": 3,
       "bad": 2,
-      "stage": 1,
-      "due": "2026-12-20",
-      "last": "2026-12-18"
+      "stage": 2,
+      "due": "2026-12-24",
+      "last": "2026-12-20"
     },
     "freight": {
       "w": "freight",
       "sent": "who covers freight if we're late",
       "add": "2026-12-15",
-      "seen": 5,
-      "ok": 2,
+      "seen": 6,
+      "ok": 3,
       "bad": 3,
-      "stage": 1,
-      "due": "2026-12-20",
-      "last": "2026-12-18"
+      "stage": 2,
+      "due": "2026-12-24",
+      "last": "2026-12-20"
     },
     "compliant": {
       "w": "compliant",
@@ -2716,23 +2823,23 @@
       "w": "drift",
       "sent": "we saw a drift in the heart rate",
       "add": "2026-12-15",
-      "seen": 3,
-      "ok": 2,
+      "seen": 4,
+      "ok": 3,
       "bad": 1,
-      "stage": 1,
-      "due": "2026-12-20",
-      "last": "2026-12-18"
+      "stage": 2,
+      "due": "2026-12-24",
+      "last": "2026-12-20"
     },
     "field": {
       "w": "field",
       "sent": "what's the field failure rate",
       "add": "2026-12-15",
-      "seen": 4,
-      "ok": 1,
+      "seen": 5,
+      "ok": 2,
       "bad": 3,
-      "stage": 0,
-      "due": "2026-12-19",
-      "last": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "territory": {
       "w": "territory",
@@ -2760,21 +2867,23 @@
       "w": "budget",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "price": {
       "w": "price",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "competitor": {
       "w": "competitor",
@@ -2830,21 +2939,23 @@
       "w": "pilot",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "margin": {
       "w": "margin",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "confirm": {
       "w": "confirm",
@@ -2890,21 +3001,23 @@
       "w": "firm",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "line": {
       "w": "line",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "ex-works": {
       "w": "ex-works",
@@ -2950,21 +3063,23 @@
       "w": "claim",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "cleared": {
       "w": "cleared",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "owns": {
       "w": "owns",
@@ -3020,21 +3135,23 @@
       "w": "labeling",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "path": {
       "w": "path",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "fails": {
       "w": "fails",
@@ -3080,21 +3197,23 @@
       "w": "order",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "units": {
       "w": "units",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "below": {
       "w": "below",
@@ -3150,21 +3269,23 @@
       "w": "quote",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "yield": {
       "w": "yield",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "accurate": {
       "w": "accurate",
@@ -3220,11 +3341,12 @@
       "w": "returns",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-19"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "firmware": {
       "w": "firmware",
@@ -3270,11 +3392,12 @@
       "w": "channel",
       "sent": "",
       "add": "2026-12-14",
-      "seen": 0,
-      "ok": 0,
+      "seen": 1,
+      "ok": 1,
       "bad": 0,
-      "stage": 0,
-      "due": "2026-12-20"
+      "stage": 1,
+      "due": "2026-12-22",
+      "last": "2026-12-20"
     },
     "policy": {
       "w": "policy",
@@ -3373,34 +3496,34 @@
     "can we mix colors in one order": 1797749051291,
     "we can't slip past Black Friday": 1797749051291,
     "what happens below MOQ": 1797749051291,
-    "we budgeted 120K for the pilot": 1797607392282,
-    "how much is the tooling fee": 1797607392282,
+    "we budgeted 120K for the pilot": 1797753372013,
+    "how much is the tooling fee": 1797753372013,
     "how do you handle returns": 1797749051291,
     "we need a buffer of ten days": 1797749051291,
-    "does it have FCC and CE": 1797607392282,
-    "how do you support sell-through": 1797607392282,
+    "does it have FCC and CE": 1797753372013,
+    "how do you support sell-through": 1797753372013,
     "your competitor quoted us 15% less": 1797749051291,
-    "can you pull that in by two weeks": 1797607670642,
-    "what sensor are you using": 1797607670642,
-    "our legal team flagged the labeling": 1797607670642,
-    "is that ex-works or landed": 1797607670642,
-    "when can you confirm the schedule": 1797607670642,
-    "what's the repeat purchase rate": 1797607670642,
-    "what's the path if it fails": 1797607670642,
-    "will you sell to our competitor": 1797607670642,
-    "So the priority is A, not B": 1797607920022,
-    "You're saying the launch date is fixed": 1797673027871,
-    "The real constraint here is certification": 1797673027871,
+    "can you pull that in by two weeks": 1797753372013,
+    "what sensor are you using": 1797753621500,
+    "our legal team flagged the labeling": 1797753372013,
+    "is that ex-works or landed": 1797753621500,
+    "when can you confirm the schedule": 1797753621500,
+    "what's the repeat purchase rate": 1797753372013,
+    "what's the path if it fails": 1797753372013,
+    "will you sell to our competitor": 1797753621500,
+    "So the priority is A, not B": 1797754556975,
+    "You're saying the launch date is fixed": 1797754556975,
+    "The real constraint here is certification": 1797754556975,
     "So the volume is firm, the color isn't": 1797673027871,
     "Let me make sure I got the number right": 1797673027871,
     "Is that a must-have or a nice-to-have": 1797673027871,
     "what's your roadmap next year": 1797608103584,
     "why should we choose you": 1797608103584,
-    "how accurate is the sleep tracking": 1797608103584,
-    "what's your first pass yield": 1797608103584,
+    "how accurate is the sleep tracking": 1797753621500,
+    "what's your first pass yield": 1797753621500,
     "who handles after-sales in the US": 1797608103584,
-    "we'll need that in writing": 1797608103584,
-    "who owns the firmware": 1797608103584,
+    "we'll need that in writing": 1797753621500,
+    "who owns the firmware": 1797753621500,
     "what's the field failure rate": 1797608103584,
     "That's a hard no, but here's what is possible": 1797670019407,
     "I'll come back with a firm date": 1797670042831,
@@ -3428,7 +3551,7 @@
     "chunk:c8": 1797673320198,
     "chunk:c9": 1797673320198,
     "chunk:c10": 1797673320198,
-    "Did I miss anything": 1797749088937,
+    "Did I miss anything": 1797754556975,
     "We have two options, both cost something": 1797749146885,
     "Let me be precise about the trade-off": 1797749198389,
     "Can we agree on the test plan first": 1797749237084,
@@ -3436,9 +3559,9 @@
     "Not at this MOQ, no": 1797749366346,
     "Can we park that and come back to it": 1797749501395,
     "That requires a new certification": 1797749532065,
-    "What's your target price": 1797749868112,
+    "What's your target price": 1797754556975,
     "We can do it, but the MOQ goes up": 1797749912684,
-    "That price isn't achievable at that volume": 1797750083643,
+    "That price isn't achievable at that volume": 1797754556975,
     "Let me confirm the tooling number first": 1797750146092,
     "Is anything blocking that": 1797750225513,
     "That adds roughly six weeks": 1797751340849,
