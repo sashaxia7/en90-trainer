@@ -739,7 +739,7 @@ function nav(to) {
   $$('.view').forEach(v => v.classList.remove('on'));
   const el = $('#v-' + target);
   if (el) el.classList.add('on');
-  if (to in VIEWS && location.hash !== '#' + to) history.replaceState(null, '', '#' + to);
+  if (to in VIEWS && !/^#import=/.test(location.hash || '') && location.hash !== '#' + to) history.replaceState(null, '', '#' + to);
   renderNav();
   if (to === 'today') renderToday();
   else if (to === 'assess') renderAssess();
