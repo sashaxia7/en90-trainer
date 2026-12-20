@@ -10,7 +10,7 @@
 /* ==================== 基础 ==================== */
 const $  = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.1.0';
 const DAY1 = '2026-12-14';
 const DAY_MS = 86400000;
 
@@ -220,6 +220,39 @@ const TTS = {
     if (hasSys && this.voices.length) return ['system'];
     return ['system'];
   },
+  /** 固定训练句子的内置 Microsoft Natural 音频（与电脑版同源）；AI 动态回复不在其中 */
+  bundleUrl(text, opt) {
+    const v = opt.alt ? 'guy' : 'ava';
+    const m = window.EN90_AUDIO && window.EN90_AUDIO[v];
+    return (m && m[text]) || '';
+  },
+  speakBundle(text, opt, my) {
+    const url = this.bundleUrl(text, opt);
+    if (!url) return Promise.resolve('missing');
+    return new Promise(resolve => {
+      if (my !== this.token) return resolve('cancelled');
+      let done = false, guard = null;
+      const finish = how => {
+        if (done) return;
+        done = true;
+        if (guard) clearTimeout(guard);
+        if (this._finishCurrent === finish) this._finishCurrent = null;
+        resolve(my === this.token ? how : 'cancelled');
+      };
+      this._finishCurrent = finish;
+      const a = new Audio();
+      this.audio = a;
+      guard = setTimeout(() => finish('timeout'), Math.max(20000, text.length * 220 + 20000));
+      a.onended = () => finish('end');
+      a.onerror = () => finish('error');
+      try {
+        a.playbackRate = opt.rate != null ? opt.rate : Number(settings.rate) || 1;
+        a.preservesPitch = true; a.mozPreservesPitch = true; a.webkitPreservesPitch = true;
+      } catch (e) {}
+      a.src = url;
+      a.play().catch(() => finish('error'));
+    });
+  },
   stopSystem() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} },
   stopAudio() {
     if (this.dsCtrl) { const c = this.dsCtrl; this.dsCtrl = null; try { c.abort(); } catch (e) {} }
@@ -251,13 +284,18 @@ const TTS = {
     this.speaking = true;
     this.stopSystem();
     this.stopAudio();
-    const order = this.engineOrder(opt);
+    const order = [];
+    if (opt.onlyBundle) order.push('bundle');
+    else if (!opt.noBundle && window.EN90_AUDIO) order.push('bundle');
+    if (!opt.onlyBundle) order.push(...this.engineOrder(opt));
     let how = 'error';
     for (const eng of order) {
       if (my !== this.token) { how = 'cancelled'; break; }
-      how = eng === 'deepseek'
-        ? await this.speakDeepSeek(text, opt, my)
-        : await this.speakSystem(text, opt, my);
+      how = eng === 'bundle'
+        ? await this.speakBundle(text, opt, my)
+        : eng === 'deepseek'
+          ? await this.speakDeepSeek(text, opt, my)
+          : await this.speakSystem(text, opt, my);
       if (how === 'end' || how === 'cancelled') break;
       // 失败的引擎彻底收尾，再试下一个
       this.stopSystem();
@@ -3819,13 +3857,15 @@ function renderSetup() {
 
     <div class="card">
       <h3>朗读与语音输入</h3>
-      <label class="fld"><span>朗读引擎</span><select id="sTts">${voiceOpts.map(([k, t]) => `<option value="${k}" ${settings.ttsEngine === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <p style="margin-bottom:10px"><small><b>固定训练句子</b>会优先播放内置 Microsoft Natural 语音（和电脑版同源、稳定连贯）；下面的“朗读引擎”只决定 AI 自由回复等没有内置音频的内容怎么读。</small></p>
+      <label class="fld"><span>AI 回复 / 兜底朗读引擎</span><select id="sTts">${voiceOpts.map(([k, t]) => `<option value="${k}" ${settings.ttsEngine === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="fld"><span>语音输入引擎</span><select id="sAsr">${asrOpts.map(([k, t]) => `<option value="${k}" ${settings.asrEngine === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="fld"><span>朗读语速（1.0 = 正常速度，不要调慢）</span>
         <input id="sRate" type="range" min="0.7" max="1.3" step="0.05" value="${settings.rate}">
         <small id="rateVal">${Number(settings.rate).toFixed(2)}</small></label>
       <label class="fld"><span>系统声音（用系统朗读时生效）</span><select id="sVoice"></select></label>
       <div class="row" style="margin-bottom:8px">
+        <button class="btn sm" id="sSayBundle">试听内置自然语音</button>
         <button class="btn sm" id="sSaySys">试听系统声音</button>
         <button class="btn sm" id="sSayDS">试听 DeepSeek 女声</button>
         <button class="btn sm" id="sSayDSM">试听 DeepSeek 男声</button>
@@ -3874,6 +3914,7 @@ function renderSetup() {
         <tr><td style="color:var(--dim)">数据存储</td><td><span id="syncBadge"></span></td></tr>
         <tr><td style="color:var(--dim)">页面</td><td>${location.protocol === 'file:' ? '<span class="pill warn">file://</span>' : '<span class="pill ok">' + esc(location.host) + '</span>'}</td></tr>
         <tr><td style="color:var(--dim)">系统朗读 TTS</td><td>${window.speechSynthesis ? '<span class="pill ok">可用</span>' : '<span class="pill bad">不可用</span>'} ${TTS.voices.length ? '<small>' + TTS.voices.length + ' 个声音</small>' : '<small style="color:var(--bad)">没检测到英文声音</small>'}</td></tr>
+        <tr><td style="color:var(--dim)">内置自然语音</td><td>${window.EN90_AUDIO ? '<span class="pill ok">已加载</span> <small>固定句子优先播放</small>' : '<span class="pill warn">未加载 audio-map.js</span>'}</td></tr>
         <tr><td style="color:var(--dim)">DeepSeek 朗读</td><td>${settings.key ? '<span class="pill ok">已配置 Key</span>' : '<span class="pill warn">未配置 Key</span>'}</td></tr>
         <tr><td style="color:var(--dim)">浏览器语音识别</td><td>${SR.browserOK ? '<span class="pill ok">支持</span>' : '<span class="pill bad">不支持</span>'}</td></tr>
         <tr><td style="color:var(--dim)">DeepSeek 语音识别</td><td>${settings.key && navigator.mediaDevices ? '<span class="pill ok">可用</span>' : '<span class="pill warn">需要 Key + 麦克风</span>'}</td></tr>
@@ -3926,11 +3967,19 @@ function renderSetup() {
     applyForm(false);
     const out = $('#sTtsOut');
     out.innerHTML = '<small>合成/播放中…</small>';
-    const how = await TTS.speak('So just to confirm — you need the first batch in store by the first week of March.', { engine, alt, quiet: true });
+    const how = await TTS.speak('So just to confirm — you need the first batch in store by the first week of March.', { engine, alt, quiet: true, noBundle: true });
     const label = engine === 'system' ? '系统声音' : (alt ? 'DeepSeek 男声 tide' : 'DeepSeek 女声 stella');
     out.innerHTML = how === 'end'
       ? `<small style="color:var(--ok)">${label} 播放完成</small>`
       : `<small style="color:var(--bad)">${label} 播放失败（${how || 'error'}）——检查 Key/余额/网络，或换另一个引擎</small>`;
+  };
+  $('#sSayBundle').onclick = async () => {
+    const out = $('#sTtsOut');
+    out.innerHTML = '<small>播放内置自然语音中…</small>';
+    const how = await TTS.speak('The lead time depends on the color', { quiet: true, onlyBundle: true });
+    out.innerHTML = how === 'end'
+      ? '<small style="color:var(--ok)">内置自然语音播放完成（固定训练句子用这个）</small>'
+      : '<small style="color:var(--bad)">内置自然语音未命中（检查 audio-map.js 是否加载）</small>';
   };
   $('#sSaySys').onclick = say('system', false);
   $('#sSayDS').onclick = say('deepseek', false);

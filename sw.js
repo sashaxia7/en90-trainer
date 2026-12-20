@@ -3,13 +3,14 @@
    - 只处理同源静态资源；DeepSeek API 请求不经过这里
    - TTS 音频缓存使用单独缓存名，不随 shell 版本删除
 */
-const SHELL_VERSION = 'en90-shell-v3';
+const SHELL_VERSION = 'en90-shell-v4';
 const CORE = [
   './',
   './index.html',
   './styles.css',
   './config.js',
   './data.js',
+  './audio-map.js',
   './app.js',
   './manifest.json',
   './icons/icon-180.png',
