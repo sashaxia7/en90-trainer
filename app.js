@@ -1,12 +1,16 @@
 /* EN90 · 训练台
-   单页应用，无构建、无框架。所有音频来自浏览器 TTS，录音走 MediaRecorder，
-   语音识别走 webkitSpeechRecognition，自由对话走 OpenAI 兼容接口（key 只存本地）。
+   单页应用，无构建、无框架。
+   朗读：DeepSeek TTS / 浏览器 speechSynthesis；
+   语音输入：DeepSeek ASR / 浏览器 Web Speech；
+   自由对话走 DeepSeek / OpenAI 兼容接口（key 只存本地浏览器）。
+   线上版数据全部存本机浏览器；仅在本机/局域网 server.py 下才尝试同步存档。
 */
 'use strict';
 
 /* ==================== 基础 ==================== */
 const $  = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const APP_VERSION = '2.0.0';
 const DAY1 = '2026-12-14';
 const DAY_MS = 86400000;
 
@@ -45,6 +49,8 @@ const DEFAULTS = {
   key: '',
   rate: 1.0,
   voiceURI: '',
+  ttsEngine: 'auto',   // auto | system | deepseek
+  asrEngine: 'auto',   // auto | browser | deepseek
   mode: 'full',        // full | std | light
   level: null,         // null=未体检 | 0=连T1都卡 | 1..4=起点档
 };
@@ -55,14 +61,24 @@ let settings = Object.assign({}, DEFAULTS, CONFIG);
   for (const k in saved) { if (saved[k] !== '' && saved[k] != null) settings[k] = saved[k]; }
 })();
 
-/* ==================== 自动同步（本地服务器存档） ==================== */
+/* ==================== 自动同步（仅本机/局域网 server.py 下启用） ==================== */
 var syncReady = false, syncTimer = null, syncState = 'off', lastSync = '';
+
+/** 线上托管（GitHub Pages / Cloudflare Pages 等）时不做 /api/state 同步，数据只存本机。 */
+function isLocalSyncHost() {
+  if (location.protocol === 'file:') return false;
+  const h = location.hostname;
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1'
+    || /^192\.168\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h);
+}
 
 function snapshotState() {
   const s = Object.assign({}, settings);
   delete s.key;                                   // key 绝不写到磁盘上
   return {
     savedAt: new Date().toISOString(),
+    appVersion: APP_VERSION,
     device: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'phone' : 'pc',
     settings: s,
     logs: store.get('logs', {}),
@@ -72,6 +88,7 @@ function snapshotState() {
     words: store.get('words', {}),
     seen: store.get('seen', {}),
     assess: store.get('assess', null),
+    feedback: store.get('feedback', []),
     syncAt: store.get('syncAt', ''),
   };
 }
@@ -82,6 +99,7 @@ function scheduleSync() {
 }
 async function pushState() {
   if (location.protocol === 'file:') { syncState = 'file'; updateSyncBadge(); return; }
+  if (!isLocalSyncHost()) { syncState = 'local'; updateSyncBadge(); return; }
   try {
     const r = await fetch('/api/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -94,6 +112,7 @@ async function pushState() {
 }
 async function pullState() {
   if (location.protocol === 'file:') { syncState = 'file'; return; }
+  if (!isLocalSyncHost()) { syncState = 'local'; return; }
   try {
     const r = await fetch('/api/state', { cache: 'no-store' });
     if (!r.ok) { syncState = 'err'; return; }
@@ -102,7 +121,8 @@ async function pullState() {
     if (!j || !j.savedAt) return;
     const localAt = store.get('syncAt', '');
     if (localAt && j.savedAt <= localAt) return;       // 本地已经更新
-    ['logs', 'review', 'vocab', 'gloss', 'words', 'seen', 'assess'].forEach(k => { if (j[k] != null) store.set(k, j[k]); });
+    ['logs', 'review', 'vocab', 'gloss', 'words', 'seen'].forEach(k => { if (j[k] != null) store.set(k, j[k]); });
+    if (j.assess !== undefined) store.set('assess', j.assess);
     if (j.settings) {
       if (j.settings.level != null) settings.level = j.settings.level;
       if (j.settings.mode) settings.mode = j.settings.mode;
@@ -115,21 +135,29 @@ function updateSyncBadge() {
   const el = $('#syncBadge');
   if (!el) return;
   const map = {
-    ok: `<span class="pill ok">已同步到本地文件</span>`,
-    err: `<span class="pill bad">同步失败（服务没开？）</span>`,
+    ok: `<span class="pill ok">已同步到电脑文件</span>`,
+    err: `<span class="pill bad">同步失败（本机服务没开？）</span>`,
     file: `<span class="pill warn">file:// 下无法同步</span>`,
+    local: `<span class="pill ok">手机本地保存（不依赖电脑）</span>`,
     off: `<span class="pill">未连接</span>`,
   };
   el.innerHTML = (map[syncState] || map.off) + (lastSync ? ` <small style="color:var(--dim)">${esc(lastSync)}</small>` : '');
 }
 
-/* 手机上 TTS 需要一次用户手势解锁 */
+/* 手机上音频需要一次用户手势解锁（系统 TTS + HTMLAudio 各解锁一次） */
 function installWarmup() {
   const w = () => {
     try {
-      const u = new SpeechSynthesisUtterance('a');
-      u.volume = 0; u.lang = 'en-US';
-      speechSynthesis.speak(u);
+      if (window.speechSynthesis) {
+        const u = new SpeechSynthesisUtterance('a');
+        u.volume = 0; u.lang = 'en-US';
+        speechSynthesis.speak(u);
+      }
+    } catch (e) {}
+    try {
+      const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=');
+      a.volume = 0;
+      a.play().catch(() => {});
     } catch (e) {}
     document.removeEventListener('pointerdown', w);
   };
@@ -137,13 +165,26 @@ function installWarmup() {
 }
 
 /* ==================== TTS ==================== */
+function dsBase() { return String(settings.baseUrl || 'https://api.deepseek.com').replace(/\/+$/, ''); }
+function dsToolsUrl(name) {
+  const b = dsBase();
+  return /\/v1$/i.test(b) ? b + '/tools/' + name : b + '/v1/tools/' + name;
+}
+function hashKey(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h) ^ s.charCodeAt(i);
+  return (h >>> 0).toString(36);
+}
+
 const TTS = {
-  voices: [], picked: null, token: 0, ready: false,
+  voices: [], picked: null, token: 0, ready: false, speaking: false,
+  last: null,                  // 最近朗读的句子，用于反馈上下文
+  audio: null, audioUrl: null, dsCtrl: null, _finishCurrent: null,
+
   init() {
     const load = () => {
       const all = window.speechSynthesis ? speechSynthesis.getVoices() : [];
       this.voices = all.filter(v => /^en/i.test(v.lang));
-      if (!this.voices.length) this.voices = all;
       this.ready = this.voices.length > 0;
       this.picked = this.voices.find(v => v.voiceURI === settings.voiceURI) || this.pickBest();
       document.dispatchEvent(new Event('voices'));
@@ -167,43 +208,223 @@ const TTS = {
     const want = isFemale ? /guy|david|mark|male|daniel|alex/i : /aria|jenny|zira|sonia|female|samantha/i;
     return this.voices.find(v => want.test(v.name)) || this.voices[0];
   },
-  speak(text, opt) {
+  /** 本次该按什么顺序尝试朗读引擎；auto 会先系统后 DeepSeek（或反过来）并自动兜底 */
+  engineOrder(opt) {
+    const pref = opt.engine || settings.ttsEngine || 'auto';
+    const hasSys = !!window.speechSynthesis;
+    const hasDS = !!settings.key;
+    if (pref === 'system') return ['system'];
+    if (pref === 'deepseek') return ['deepseek'];
+    if (hasSys && this.voices.length) return hasDS ? ['system', 'deepseek'] : ['system'];
+    if (hasDS) return hasSys ? ['deepseek', 'system'] : ['deepseek'];
+    return ['system'];
+  },
+  stopSystem() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} },
+  stopAudio() {
+    if (this.dsCtrl) { const c = this.dsCtrl; this.dsCtrl = null; try { c.abort(); } catch (e) {} }
+    if (this.audio) {
+      const a = this.audio; this.audio = null;
+      try { a.onended = null; a.onerror = null; a.pause(); a.removeAttribute('src'); a.load(); } catch (e) {}
+    }
+    if (this.audioUrl) { const u = this.audioUrl; this.audioUrl = null; try { URL.revokeObjectURL(u); } catch (e) {} }
+  },
+  _settle(how) {
+    const f = this._finishCurrent;
+    this._finishCurrent = null;
+    if (f) { try { f(how || 'cancelled'); } catch (e) {} }
+  },
+  cancel() {
+    this.token++;
+    this.speaking = false;
+    this._settle('cancelled');
+    this.stopSystem();
+    this.stopAudio();
+  },
+  async speak(text, opt) {
     opt = opt || {};
+    text = String(text == null ? '' : text);
+    if (!text.trim()) return 'error';
+    this._settle('cancelled');
+    const my = ++this.token;
+    this.last = { text, alt: !!opt.alt, at: Date.now() };
+    this.speaking = true;
+    this.stopSystem();
+    this.stopAudio();
+    const order = this.engineOrder(opt);
+    let how = 'error';
+    for (const eng of order) {
+      if (my !== this.token) { how = 'cancelled'; break; }
+      how = eng === 'deepseek'
+        ? await this.speakDeepSeek(text, opt, my)
+        : await this.speakSystem(text, opt, my);
+      if (how === 'end' || how === 'cancelled') break;
+      // 失败的引擎彻底收尾，再试下一个
+      this.stopSystem();
+      this.stopAudio();
+    }
+    if (my === this.token) {
+      this.speaking = false;
+      if (how === 'error' && !opt.quiet) toast('朗读失败：请检查网络或 API Key（设置里可切换朗读引擎）');
+    }
+    return how;
+  },
+  speakSystem(text, opt, my) {
     return new Promise(resolve => {
-      if (!window.speechSynthesis) { toast('这个浏览器不支持朗读，换 Edge 或 Chrome'); return resolve('error'); }
-      const my = ++this.token;
+      if (!window.speechSynthesis) return resolve('error');
+      if (my !== this.token) return resolve('cancelled');
+      let done = false, guard = null;
+      const finish = how => {
+        if (done) return;
+        done = true;
+        if (guard) clearTimeout(guard);
+        if (this._finishCurrent === finish) this._finishCurrent = null;
+        resolve(my === this.token ? how : 'cancelled');
+      };
+      this._finishCurrent = finish;
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'en-US';
       u.rate = opt.rate != null ? opt.rate : Number(settings.rate) || 1;
       const v = opt.alt ? this.voiceFor(true) : this.picked;
       if (v) u.voice = v;
-      let done = false;
-      this.speaking = true;
-      const finish = how => { if (!done) { done = true; this.speaking = false; clearTimeout(guard); resolve(how); } };
-      const guard = setTimeout(() => finish('timeout'), Math.max(6000, text.length * 110));
+      guard = setTimeout(() => finish('timeout'), Math.max(7000, text.length * 110 + 3000));
       u.onend = () => finish('end');
       u.onerror = () => finish('error');
-      if (my !== this.token) { finish('cancelled'); return; }
-      speechSynthesis.speak(u);
+      try { speechSynthesis.speak(u); } catch (e) { finish('error'); }
     });
   },
-  cancel() { this.token++; this.speaking = false; if (window.speechSynthesis) speechSynthesis.cancel(); },
+  async dsBlob(text, voice, my) {
+    const key = `https://en90-tts.local/${voice}/${hashKey(voice + '|' + text)}-${text.length}`;
+    let cache = null;
+    try {
+      if (window.caches) {
+        cache = await caches.open('en90-tts-v1');
+        const hit = await cache.match(key);
+        if (hit) return await hit.blob();
+      }
+    } catch (e) {}
+    const ctrl = new AbortController();
+    this.dsCtrl = ctrl;
+    let res;
+    try {
+      res = await fetch(dsToolsUrl('tts'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings.key },
+        body: JSON.stringify({ text, voice_id: voice, format: 'wav', filter_markdown: true }),
+        signal: ctrl.signal,
+      });
+    } finally {
+      if (this.dsCtrl === ctrl) this.dsCtrl = null;
+    }
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      throw new Error('TTS ' + res.status + ' ' + t.slice(0, 160));
+    }
+    const blob = await res.blob();
+    try { if (cache) await cache.put(key, new Response(blob, { headers: { 'Content-Type': 'audio/wav' } })); } catch (e) {}
+    return blob;
+  },
+  async speakDeepSeek(text, opt, my) {
+    if (!settings.key || !window.Audio) return 'error';
+    const voice = opt.alt ? 'tide' : 'stella';
+    let blob;
+    try {
+      blob = await this.dsBlob(text, voice, my);
+    } catch (e) {
+      if (my !== this.token || (e && e.name === 'AbortError')) return 'cancelled';
+      return 'error';
+    }
+    if (my !== this.token) return 'cancelled';
+    return await new Promise(resolve => {
+      let done = false, guard = null;
+      const finish = how => {
+        if (done) return;
+        done = true;
+        if (guard) clearTimeout(guard);
+        if (this._finishCurrent === finish) this._finishCurrent = null;
+        resolve(my === this.token ? how : 'cancelled');
+      };
+      this._finishCurrent = finish;
+      const a = new Audio();
+      const url = URL.createObjectURL(blob);
+      this.audio = a; this.audioUrl = url;
+      guard = setTimeout(() => finish('timeout'), 30000 + text.length * 140);
+      a.onended = () => finish('end');
+      a.onerror = () => finish('error');
+      try {
+        a.playbackRate = opt.rate != null ? opt.rate : Number(settings.rate) || 1;
+        a.preservesPitch = true; a.mozPreservesPitch = true; a.webkitPreservesPitch = true;
+      } catch (e) {}
+      a.src = url;
+      a.play().catch(() => finish('error'));
+    });
+  },
 };
 
 /* ==================== 语音识别 ==================== */
+/** 把 Float32 单声道 PCM 编码为 DeepSeek ASR 接受的 16-bit WAV */
+function encodeWav(chunks, length, rate) {
+  const samples = Math.min(length, Math.floor(rate * 120));
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + samples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, samples * 2, true);
+  let off = 44, written = 0;
+  for (const c of chunks) {
+    for (let i = 0; i < c.length && written < samples; i++, written++) {
+      const x = Math.max(-1, Math.min(1, c[i]));
+      view.setInt16(off, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+      off += 2;
+    }
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
 const SR = {
-  ok: !!(window.SpeechRecognition || window.webkitSpeechRecognition),
-  rec: null,
-  listening: false,
+  rec: null, listening: false, uploading: false, mode: null, my: 0, ds: null, uploadCtrl: null,
+  browserOK: !!(window.SpeechRecognition || window.webkitSpeechRecognition),
+  get ok() {
+    return this.browserOK || !!(settings.key && navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+      && (window.AudioContext || window.webkitAudioContext));
+  },
+  engine(opt) {
+    const pref = (opt && opt.engine) || settings.asrEngine || 'auto';
+    if (pref === 'browser') return this.browserOK ? 'browser' : null;
+    if (pref === 'deepseek') return (settings.key && navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext)) ? 'deepseek' : null;
+    if (this.browserOK) return 'browser';
+    if (settings.key && navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext)) return 'deepseek';
+    return null;
+  },
   start(opt) {
     opt = opt || {};
-    if (!this.ok) { toast('这个浏览器不支持语音识别，用 Edge 或 Chrome'); if (opt.onEnd) opt.onEnd(''); return false; }
-    this.stop();
+    this.cancel();
+    const eng = this.engine(opt);
+    if (eng === 'browser') return this.startBrowser(opt);
+    if (eng === 'deepseek') return this.startDeepSeek(opt);
+    toast('语音输入不可用：请先填 DeepSeek key，并允许麦克风');
+    if (opt.onEnd) opt.onEnd('');
+    return false;
+  },
+  startBrowser(opt) {
     const C = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const my = ++this.my;
+    this.mode = 'browser';
     const r = new C();
     r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
     let finalTxt = '';
     r.onresult = ev => {
+      if (my !== this.my) return;
       let interim = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const res = ev.results[i];
@@ -212,18 +433,145 @@ const SR = {
       }
       if (opt.onInterim) opt.onInterim(interim);
     };
-    r.onerror = e => { if (opt.onError) opt.onError(e.error); };
+    r.onerror = e => {
+      if (my !== this.my) return;
+      if (opt.onError) opt.onError(e.error);
+    };
     r.onend = () => {
-      this.listening = false;
+      if (my !== this.my) return;
+      this.listening = false; this.rec = null;
       if (opt.onEnd) opt.onEnd(finalTxt.trim());
     };
     try { r.start(); } catch (e) { toast('识别启动失败：' + e.message); return false; }
     this.rec = r; this.listening = true;
     return true;
   },
+  startDeepSeek(opt) {
+    const my = ++this.my;
+    this.mode = 'deepseek';
+    this.listening = true;
+    const st = {
+      opt, my, ready: false, cancelled: false, ended: false,
+      chunks: [], length: 0, rate: 16000, stream: null, owned: false,
+      ctx: null, src: null, proc: null,
+    };
+    this.ds = st;
+    (async () => {
+      try {
+        let stream = null, owned = false;
+        // 与整场录音共用麦克风流，避免同时开两个采集源（部分手机只允许一个）
+        if (typeof Rec !== 'undefined' && Rec.stream && Rec.stream.getAudioTracks().some(t => t.readyState === 'live')) {
+          stream = Rec.stream;
+        } else {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          owned = true;
+        }
+        st.stream = stream; st.owned = owned;
+        if (st.cancelled || my !== this.my) { if (owned) stream.getTracks().forEach(t => t.stop()); return; }
+        let ctx;
+        try { ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 }); }
+        catch (e) { ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+        st.ctx = ctx;
+        st.rate = ctx.sampleRate || 16000;
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        st.src = src; st.proc = proc;
+        proc.onaudioprocess = ev => {
+          if (st.cancelled) return;
+          const d = ev.inputBuffer.getChannelData(0);
+          st.chunks.push(new Float32Array(d));
+          st.length += d.length;
+          if (st.length >= 120 * st.rate) setTimeout(() => { if (my === this.my && this.ds === st) this.stop(); }, 0);
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);   // 只为让 ScriptProcessor 持续回调；输出是静音
+        if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
+        if (st.cancelled || my !== this.my) { this.cleanupDS(st); return; }
+        st.ready = true;
+        if (opt.onStatus) opt.onStatus('录音中…（说完再点一下）');
+      } catch (e) {
+        if (my !== this.my || st.cancelled) return;
+        this.cleanupDS(st);
+        this.ds = null; this.listening = false;
+        const msg = (e && e.name === 'NotAllowedError') ? '麦克风权限被拒绝' : ('麦克风打不开：' + ((e && e.message) || e));
+        if (opt.onError) opt.onError(msg);
+      }
+    })();
+    return true;
+  },
+  cleanupDS(st) {
+    if (!st) return;
+    st.cancelled = true;
+    if (st.proc) { try { st.proc.onaudioprocess = null; st.proc.disconnect(); } catch (e) {} }
+    if (st.src) { try { st.src.disconnect(); } catch (e) {} }
+    if (st.ctx) { try { st.ctx.close(); } catch (e) {} }
+    if (st.owned && st.stream) { try { st.stream.getTracks().forEach(t => t.stop()); } catch (e) {} }
+    st.ready = false;
+  },
   stop() {
-    if (this.rec) { try { this.rec.stop(); } catch (e) {} this.rec = null; }
+    if (this.mode === 'deepseek' && this.ds) {
+      const st = this.ds;
+      this.ds = null;
+      this.listening = false;
+      if (!st.ready) {
+        this.cleanupDS(st);
+        if (st.opt.onEnd) st.opt.onEnd('');
+        return;
+      }
+      const wav = st.length ? encodeWav(st.chunks, st.length, st.rate) : null;
+      this.cleanupDS(st);
+      if (!wav) {
+        if (st.opt.onError) st.opt.onError('没有录到声音');
+        return;
+      }
+      if (st.opt.onStatus) st.opt.onStatus('识别中…');
+      const ctrl = new AbortController();
+      this.uploadCtrl = ctrl;
+      this.uploading = true;
+      (async () => {
+        try {
+          const form = new FormData();
+          form.append('file', new Blob([wav], { type: 'audio/wav' }), 'recording.wav');
+          const res = await fetch(dsToolsUrl('asr'), {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + settings.key },
+            body: form,
+            signal: ctrl.signal,
+          });
+          if (!res.ok) {
+            const t = await res.text().catch(() => '');
+            throw new Error('ASR ' + res.status + ' ' + t.slice(0, 160));
+          }
+          const j = await res.json();
+          const txt = ((j && j.text) || '').trim();
+          if (st.opt.onEnd) st.opt.onEnd(txt);
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;
+          if (st.opt.onError) st.opt.onError('语音识别失败：' + ((e && e.message) || e));
+        } finally {
+          if (this.uploadCtrl === ctrl) {
+            this.uploadCtrl = null;
+            this.uploading = false;
+          }
+        }
+      })();
+      return;
+    }
+    if (this.mode === 'browser' && this.rec) {
+      const r = this.rec;
+      this.rec = null;
+      try { r.stop(); } catch (e) {}
+    }
     this.listening = false;
+  },
+  cancel() {
+    this.my++;
+    if (this.rec) { const r = this.rec; this.rec = null; try { r.abort ? r.abort() : r.stop(); } catch (e) {} }
+    if (this.ds) { const st = this.ds; this.ds = null; this.cleanupDS(st); }
+    if (this.uploadCtrl) { try { this.uploadCtrl.abort(); } catch (e) {} this.uploadCtrl = null; }
+    this.uploading = false;
+    this.listening = false;
+    this.mode = null;
   },
 };
 
@@ -356,15 +704,25 @@ function reviewMark(en, ok) {
 function reviewAll() { const r = reviewGet(); return Object.keys(r).map(k => Object.assign({ en: k }, r[k])); }
 
 /* ==================== 路由 ==================== */
-const VIEWS = { today: '今日', assess: '测评', read: '精读', words: '生词本', check: '体检', lib: '素材库', chat: '对话', log: '日志', setup: '设置' };
+const VIEWS = { today: '今日', assess: '测评', read: '精读', words: '生词本', check: '体检', lib: '素材库', chat: '对话', log: '日志', feedback: '反馈', setup: '设置' };
 const DRILL_VIEW = 'drill';
 let currentView = 'today';
+let currentDrill = null;
+let lastContextSnapshot = '';
+let lastViewSnapshot = '';
 let stopFn = null; // 当前 drill 的清理函数
 
 function nav(to) {
   if (stopFn) { try { stopFn(); } catch (e) {} stopFn = null; }
-  TTS.cancel(); SR.stop();
+  if (to === 'feedback' && currentView !== 'feedback') {
+    lastContextSnapshot = feedbackContextNow();
+    lastViewSnapshot = currentView === DRILL_VIEW && currentDrill
+      ? (currentDrill.title + (currentDrill.sub ? ' / ' + currentDrill.sub : ''))
+      : (VIEWS[currentView] || currentView || '');
+  }
+  TTS.cancel(); SR.cancel();
   currentView = to;
+  if (to !== DRILL_VIEW) currentDrill = null;
   const target = (to in VIEWS || to === DRILL_VIEW) ? to : 'today';
   $$('.view').forEach(v => v.classList.remove('on'));
   const el = $('#v-' + target);
@@ -379,10 +737,11 @@ function nav(to) {
   else if (to === 'lib') renderLib();
   else if (to === 'chat') renderChat();
   else if (to === 'log') renderLog();
+  else if (to === 'feedback') renderFeedback();
   else if (to === 'setup') renderSetup();
 }
 function renderNav() {
-  const items = [['today', '今日'], ['assess', '测评'], ['read', '精读'], ['words', '生词本'], ['check', '体检'], ['lib', '素材库'], ['chat', '对话'], ['log', '日志'], ['setup', '设置']];
+  const items = [['today', '今日'], ['assess', '测评'], ['read', '精读'], ['words', '生词本'], ['check', '体检'], ['lib', '素材库'], ['chat', '对话'], ['log', '日志'], ['feedback', '反馈'], ['setup', '设置']];
   $('#nav').innerHTML = items.map(([k, v]) =>
     `<button data-go="${k}" class="${currentView === k || (currentView === DRILL_VIEW && k === 'today') ? 'on' : ''}">${v}</button>`
   ).join('');
@@ -392,6 +751,183 @@ document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]');
   if (g) nav(g.dataset.go);
 });
+window.addEventListener('hashchange', () => {
+  const h = (location.hash || '').replace('#', '');
+  if (h && h !== currentView && (h in VIEWS)) nav(h);
+});
+
+/* ==================== 意见反馈本（只存本机） ==================== */
+function feedbackList() {
+  const a = store.get('feedback', []);
+  return Array.isArray(a) ? a : [];
+}
+function feedbackContextNow() {
+  const parts = [];
+  if (currentView === DRILL_VIEW && currentDrill) {
+    parts.push('训练：' + currentDrill.title + (currentDrill.sub ? ' / ' + currentDrill.sub : ''));
+  } else {
+    parts.push('页面：' + (VIEWS[currentView] || currentView || ''));
+  }
+  const last = TTS.last;
+  if (last && last.text && Date.now() - last.at < 30 * 60 * 1000) {
+    parts.push('最近播放：' + last.text + (last.alt ? '（我方）' : '（客户）'));
+  }
+  return parts.join('\n');
+}
+function feedbackTime(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+function feedbackMarkdown(list) {
+  const arr = list || feedbackList();
+  let md = '# EN90 意见反馈\n\n';
+  md += '- 导出时间：' + feedbackTime(new Date().toISOString()) + '\n';
+  md += '- 应用版本：' + APP_VERSION + '\n';
+  md += '- 页面地址：' + location.origin + location.pathname + '\n';
+  md += '- 设备：' + navigator.userAgent + '\n';
+  md += '- 共 ' + arr.length + ' 条\n\n';
+  arr.forEach((f, i) => {
+    md += '## ' + (i + 1) + '. ' + feedbackTime(f.at) + ' · ' + (f.sev || '体验') + '\n\n';
+    md += '- 页面/训练：' + (f.view || '') + '\n';
+    if (f.context) md += '- 上下文：\n\n```\n' + f.context + '\n```\n\n';
+    md += '**发生了什么**\n\n' + (f.text || '') + '\n\n';
+    if (f.want) md += '**希望怎么改**\n\n' + f.want + '\n\n';
+    md += '---\n\n';
+  });
+  return md;
+}
+async function copyText(text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg || '已复制');
+    return true;
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) {}
+    ta.remove();
+    toast(ok ? (okMsg || '已复制') : '复制失败，请长按选择文字');
+    return ok;
+  }
+}
+function downloadTextFile(name, text, type) {
+  const blob = new Blob([text], { type: type || 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) {} }, 800);
+}
+
+function renderFeedback() {
+  const v = $('#v-feedback');
+  const list = feedbackList();
+  const ctx = lastContextSnapshot || feedbackContextNow();
+  const sevOpts = ['体验小问题', '影响使用', '挡住练习'];
+  v.innerHTML = `
+    <div class="row between" style="margin-bottom:12px">
+      <div><h1 style="margin:0">意见反馈</h1>
+      <small>学习时发现问题就随手记一条。只保存在这台手机；攒够后复制/导出给我，我据此改版。</small></div>
+      <span class="pill">v${esc(APP_VERSION)}</span>
+    </div>
+    <div class="card">
+      <h3>记一条新反馈</h3>
+      <label class="fld"><span>自动带上的上下文（可修改）</span>
+        <textarea id="fbCtx" rows="2">${esc(ctx)}</textarea></label>
+      <label class="fld"><span>发生了什么 / 哪里不对</span>
+        <textarea id="fbText" rows="3" placeholder="例：点「再听」时第二句被第一句打断了"></textarea></label>
+      <label class="fld"><span>你希望改成什么样（可选）</span>
+        <textarea id="fbWant" rows="2" placeholder="例：同一时间只播一句，播完才能播下一句"></textarea></label>
+      <label class="fld"><span>严重程度</span>
+        <select id="fbSev">${sevOpts.map(x => `<option>${x}</option>`).join('')}</select></label>
+      <div class="row">
+        <button class="btn primary" id="fbAdd">保存这条反馈</button>
+        <small>保存后不会自动上传，只有你导出/分享才会离开手机。</small>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row between" style="margin-bottom:8px">
+        <h3 style="margin:0">已记录 <span class="pill">${list.length} 条</span></h3>
+        <div class="row">
+          <button class="btn sm" id="fbCopy" ${list.length ? '' : 'disabled'}>复制全部</button>
+          <button class="btn sm" id="fbShare" ${list.length ? '' : 'disabled'}>分享/发送</button>
+          <button class="btn sm ghost" id="fbMd" ${list.length ? '' : 'disabled'}>导出 Markdown</button>
+          <button class="btn sm ghost" id="fbJson" ${list.length ? '' : 'disabled'}>导出 JSON</button>
+        </div>
+      </div>
+      ${list.length ? `<div class="fb-list">${list.map((f, i) => `
+        <div class="fb-item">
+          <div class="row between">
+            <small style="color:var(--dim)">${feedbackTime(f.at)} · ${esc(f.sev || '体验')}</small>
+            <button class="btn sm ghost" data-fbdel="${i}" title="删除">删除</button>
+          </div>
+          <div class="fb-view">${esc(f.view || '')}</div>
+          ${f.context ? `<pre class="fb-ctx">${esc(f.context)}</pre>` : ''}
+          <div class="fb-text">${esc(f.text || '')}</div>
+          ${f.want ? `<div class="fb-want"><b>希望：</b>${esc(f.want)}</div>` : ''}
+        </div>`).join('')}</div>` : '<p><small>还没有反馈。练的时候遇到任何别扭的地方，都可以回来记一条。</small></p>'}
+      ${list.length ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="fbClear">清空全部反馈</button></div>' : ''}
+    </div>
+    <div class="warnbox">
+      <b>反馈怎么变成修改：</b>在这里点「复制全部」或「导出 Markdown」，把内容发给 AI。我读完改代码并发布新版本；你手机联网重新打开这个网址就会更新，学习记录还在。旅行期间可以离线记事，但 AI 要等电脑可用时才能看到并修改。
+    </div>`;
+
+  $('#fbAdd').onclick = () => {
+    const text = $('#fbText').value.trim();
+    if (!text) { toast('先写一下发生了什么'); return; }
+    const ctxNow = $('#fbCtx').value.trim();
+    const item = {
+      id: 'fb-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+      at: new Date().toISOString(),
+      view: lastViewSnapshot || (currentView === DRILL_VIEW && currentDrill ? (currentDrill.title + (currentDrill.sub ? ' / ' + currentDrill.sub : '')) : (VIEWS[currentView] || currentView)),
+      context: ctxNow,
+      text,
+      want: $('#fbWant').value.trim(),
+      sev: $('#fbSev').value,
+      appVersion: APP_VERSION,
+    };
+    const cur = feedbackList();
+    cur.unshift(item);
+    store.set('feedback', cur);
+    toast('已保存到本机');
+    renderFeedback();
+  };
+  $$('[data-fbdel]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.fbdel;
+    const arr = feedbackList();
+    if (!arr[i]) return;
+    if (!confirm('删除这条反馈？')) return;
+    arr.splice(i, 1);
+    store.set('feedback', arr);
+    renderFeedback();
+  });
+  const cl = $('#fbClear');
+  if (cl) cl.onclick = () => {
+    if (!confirm('清空所有反馈？不可恢复。')) return;
+    store.set('feedback', []);
+    renderFeedback();
+  };
+  const copyBtn = $('#fbCopy');
+  if (copyBtn) copyBtn.onclick = () => copyText(feedbackMarkdown(), '全部反馈已复制（Markdown）');
+  const shareBtn = $('#fbShare');
+  if (shareBtn) shareBtn.onclick = async () => {
+    const text = feedbackMarkdown();
+    if (navigator.share) {
+      try { await navigator.share({ title: 'EN90 意见反馈', text }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    copyText(text, '当前浏览器不支持系统分享，已复制到剪贴板');
+  };
+  const mdBtn = $('#fbMd');
+  if (mdBtn) mdBtn.onclick = () => downloadTextFile('en90-feedback-' + todayKey() + '.md', feedbackMarkdown(), 'text/markdown;charset=utf-8');
+  const jsonBtn = $('#fbJson');
+  if (jsonBtn) jsonBtn.onclick = () => downloadTextFile('en90-feedback-' + todayKey() + '.json', JSON.stringify({ appVersion: APP_VERSION, at: new Date().toISOString(), items: feedbackList() }, null, 2), 'application/json;charset=utf-8');
+}
 
 /* ==================== 体检：找到断点 ==================== */
 function renderCheck() {
@@ -567,6 +1103,7 @@ function renderToday() {
       <select id="modeSel" style="width:auto">
         ${Object.keys(MODES).map(k => `<option value="${k}" ${settings.mode === k ? 'selected' : ''}>${MODES[k].label}</option>`).join('')}
       </select>
+      <button class="btn sm ghost" data-go="feedback" title="记一条体验反馈">✎ 反馈</button>
     </div>
   </div>
 
@@ -764,11 +1301,15 @@ function renderToday() {
 /* ==================== Drill 壳 ==================== */
 function drillShell(title, sub) {
   nav(DRILL_VIEW);
+  currentDrill = { title: String(title || ''), sub: String(sub || '') };
   $('#v-drill').classList.add('on');
   $('#v-drill').innerHTML = `
     <div class="row between" style="margin-bottom:12px">
       <div><h2 style="margin:0">${title}</h2><small>${sub}</small></div>
-      <button class="btn sm ghost" data-go="today">← 返回今日</button>
+      <div class="row">
+        <button class="btn sm ghost" data-go="feedback">✎ 反馈</button>
+        <button class="btn sm ghost" data-go="today">← 返回今日</button>
+      </div>
     </div>
     <div id="drillBody"></div>`;
   return $('#drillBody');
@@ -1621,15 +2162,28 @@ function drillS() {
     const inp = $('#sIn'); if (inp) inp.placeholder = '把你说的英文打在这里（或点麦克风说）';
   }
   $('#sMic').onclick = () => {
-    if (!SR.ok) { toast('这个浏览器不支持语音识别，直接打字'); return; }
-    if (micOn) { SR.stop(); return; }        // 第二次点击 = 停止（onEnd 会填字并保存）
-    micOn = true;
     const btn = $('#sMic');
+    if (!SR.ok) { toast('语音输入不可用：请检查 DeepSeek key 与麦克风权限，或直接打字'); return; }
+    if (micOn) {                              // 第二次点击 = 停止（onEnd 会填字并保存）
+      micOn = false;
+      if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
+      $('#sMicTip').textContent = '正在识别，请稍等…';
+      SR.stop();
+      return;
+    }
+    if (SR.listening || SR.uploading) { toast('正在识别上一句，稍等'); return; }
+    micOn = true;
     btn.textContent = '⏹ 说完了'; btn.classList.add('bad');
     $('#sMicTip').textContent = '正在听…说完了再点一次这个按钮，才会保存。';
     $('#sIn').placeholder = '说话中…';
     SR.start({
       onInterim: t => { $('#sIn').value = t; },
+      onStatus: s => {
+        const b = $('#sMic');
+        if (b) b.textContent = s.indexOf('识别') >= 0 ? '识别中…' : '⏹ 说完了';
+        const tip = $('#sMicTip'); if (tip) tip.textContent = s;
+        const inp = $('#sIn'); if (inp) inp.placeholder = s.indexOf('识别') >= 0 ? '识别中…' : '说话中…';
+      },
       onEnd: txt => {
         micIdle();
         if (txt && txt.trim()) {
@@ -2084,31 +2638,25 @@ function drillR() {
           </div>
         </div>
       </div>`;
-    const play = () => {
+    const play = async (rate) => {
       TTS.cancel();
       const my = ++gen;
-      let t = 0;
-      lines.forEach((l) => {
-        const text = l[1];
-        t += 60;
-        setTimeout(() => { if (my === gen) TTS.speak(text, { alt: l[0] === 'A', rate: settings.rate }); }, t);
-        t += Math.max(1200, text.length * 55) + 320;
-      });
-      setTimeout(() => {
+      const r = rate != null ? rate : settings.rate;
+      for (const l of lines) {
         if (my !== gen) return;
-        const q = $('#rQ'); if (!q) return;
-        q.classList.remove('hidden');
-        const m = $('#rMain'); if (m) { m.textContent = '？'; m.className = 'big'; }
-        const h = $('#rHint'); if (h) h.textContent = '回答这个问题';
-      }, t + 200);
+        const how = await TTS.speak(l[1], { alt: l[0] === 'A', rate: r });
+        if (my !== gen || how === 'cancelled') return;
+        await new Promise(res => setTimeout(res, 240));
+      }
+      if (my !== gen) return;
+      const q = $('#rQ'); if (!q) return;
+      q.classList.remove('hidden');
+      const m = $('#rMain'); if (m) { m.textContent = '？'; m.className = 'big'; }
+      const h = $('#rHint'); if (h) h.textContent = '回答这个问题';
     };
     play();
-    $('#rAgain').onclick = play;
-    $('#rSlow').onclick = () => {
-      TTS.cancel();
-      const my = ++gen;
-      lines.forEach((l, k) => setTimeout(() => { if (my === gen) TTS.speak(l[1], { alt: l[0] === 'A', rate: 0.72 }); }, k * 2200));
-    };
+    $('#rAgain').onclick = () => play();
+    $('#rSlow').onclick = () => play(0.72);
 
     const opts = $('#rOpts');
     opts.innerHTML = c.opts.map((o, k) => `<button class="btn" data-k="${k}" style="text-align:left">${esc(o)}</button>`).join('');
@@ -2141,7 +2689,7 @@ function drillR() {
         if (l) TTS.speak(l[1], { alt: l[0] === 'A', rate: settings.rate });
       });
       const ra = $('#rReplayAll');
-      if (ra) ra.onclick = () => { lines.forEach((l, k) => setTimeout(() => TTS.speak(l[1], { alt: l[0] === 'A', rate: settings.rate }), k * 60)); };
+      if (ra) ra.onclick = () => play();
 
       const nx = $('#rNextQ');
       nx.classList.remove('hidden');
@@ -2731,7 +3279,7 @@ async function llm(messages, opt) {
       }),
     });
   } catch (e) {
-    throw new Error('请求发不出去：可能是 CORS 或网络问题。用「启动.cmd」打开页面（本地服务），不要直接双击 html。');
+    throw new Error('请求发不出去：请检查网络、API Key 或接口地址（CORS/网络问题）。');
   }
   if (!res.ok) {
     const t = await res.text();
@@ -2808,12 +3356,18 @@ function talkLabel(txt) { const b = $('#talkBtn'); if (b) b.textContent = txt; }
 
 function startTalk() {
   if (!chatState || talking) return;
+  if (SR.listening || SR.uploading) { toast('正在识别上一句，稍等'); return; }
   if (TTS.speaking) { toast('客户还在说话，等它说完再说'); return; }
-  if (!SR.ok) { toast('这个浏览器不支持语音识别，直接打字吧'); return; }
+  if (!SR.ok) { toast('语音输入不可用：请检查 DeepSeek key 与麦克风权限，或直接打字'); return; }
   talking = true;
-  talkLabel('在听…（松手/再点一下结束）');
+  talkLabel('在听…（说完/再点一下结束）');
+  const status = s => {
+    const i = $('#interim'); if (i) i.textContent = s;
+    talkLabel(s.indexOf('识别') >= 0 ? '识别中…' : '在听…（说完/再点一下结束）');
+  };
   SR.start({
     onInterim: t => { const i = $('#interim'); if (i) i.textContent = t; },
+    onStatus: status,
     onEnd: txt => {
       talking = false;
       talkLabel('点一下开始说（或按住空格）');
@@ -2821,10 +3375,21 @@ function startTalk() {
       if (txt && txt.trim()) userSaid(txt.trim());
       else toast('没听清，再说一次或直接打字');
     },
-    onError: e => { talking = false; talkLabel('点一下开始说（或按住空格）'); toast('识别失败：' + e); },
+    onError: e => {
+      talking = false;
+      talkLabel('点一下开始说（或按住空格）');
+      const i = $('#interim'); if (i) i.textContent = '';
+      toast('识别失败：' + e);
+    },
   });
 }
-function stopTalk() { if (talking) { talking = false; talkLabel('点一下开始说（或按住空格）'); SR.stop(); } }
+function stopTalk() {
+  if (talking) {
+    talking = false;
+    talkLabel('识别中…');
+    SR.stop();
+  }
+}
 function toggleTalk() { if (talking) stopTalk(); else startTalk(); }
 
 /* 按住空格说话 */
@@ -3123,77 +3688,197 @@ function renderLog() {
 /* ==================== 设置 ==================== */
 function renderSetup() {
   const v = $('#v-setup');
+  const hosted = !isLocalSyncHost();
+  const swReady = 'serviceWorker' in navigator;
+  const standalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
+  const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  const voiceOpts = [
+    ['auto', '自动（先手机系统声音，失败自动换 DeepSeek）'],
+    ['system', '手机系统声音'],
+    ['deepseek', 'DeepSeek 朗读（stella / tide）'],
+  ];
+  const asrOpts = [
+    ['auto', '自动（浏览器支持就实时，否则 DeepSeek）'],
+    ['browser', '浏览器实时语音识别'],
+    ['deepseek', 'DeepSeek 语音识别（说完出整段文字）'],
+  ];
   v.innerHTML = `
-    <h1>设置</h1>
+    <h1>设置 <small style="font-weight:400">v${esc(APP_VERSION)}</small></h1>
     <div class="card">
-      <h3>AI 客户对练（OpenAI 兼容接口）</h3>
+      <h3>DeepSeek / OpenAI 兼容接口</h3>
       <label class="fld"><span>Base URL</span><input id="sBase" value="${esc(settings.baseUrl)}" placeholder="https://api.deepseek.com"></label>
       <label class="fld"><span>模型</span><input id="sModel" value="${esc(settings.model)}" placeholder="deepseek-chat"></label>
-      <label class="fld"><span>API Key（只存这台机器的浏览器里）</span><input id="sKey" type="password" value="${esc(settings.key)}" placeholder="sk-..."></label>
+      <label class="fld"><span>API Key（只存这台手机的浏览器里，不会上传到托管网页）</span><input id="sKey" type="password" value="${esc(settings.key)}" placeholder="sk-..." autocomplete="off"></label>
       <div class="row"><button class="btn primary" id="sSave">保存</button>
-      <button class="btn ghost" id="sTest">测试连接</button>
+      <button class="btn ghost" id="sTest">测试对话连接</button>
       <span id="sTestOut"><small></small></span></div>
-      <p style="margin-top:10px"><small>用 DeepSeek 就填 <code>https://api.deepseek.com</code> + <code>deepseek-chat</code>。换成 OpenAI / 通义 / 月之暗面同理，改 Base URL 和模型名即可。</small></p>
+      <p style="margin-top:10px"><small>用 DeepSeek 就填 <code>https://api.deepseek.com</code> + <code>deepseek-chat</code>。朗读和语音识别也走同一个 DeepSeek Key；如果换成别家接口，语音功能会自动退回浏览器能力。</small></p>
     </div>
+
     <div class="card">
-      <h3>声音</h3>
+      <h3>朗读与语音输入</h3>
+      <label class="fld"><span>朗读引擎</span><select id="sTts">${voiceOpts.map(([k, t]) => `<option value="${k}" ${settings.ttsEngine === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="fld"><span>语音输入引擎</span><select id="sAsr">${asrOpts.map(([k, t]) => `<option value="${k}" ${settings.asrEngine === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="fld"><span>朗读语速（1.0 = 正常速度，不要调慢）</span>
         <input id="sRate" type="range" min="0.7" max="1.3" step="0.05" value="${settings.rate}">
         <small id="rateVal">${Number(settings.rate).toFixed(2)}</small></label>
-      <label class="fld"><span>声音</span><select id="sVoice"></select></label>
-      <div class="row"><button class="btn sm" id="sSay">试听</button></div>
-      <p style="margin-top:8px"><small>想要接近真人的声音，用 <b>Edge</b> 打开（它有 Natural 系列声音）。Chrome 只有机械音。</small></p>
+      <label class="fld"><span>系统声音（用系统朗读时生效）</span><select id="sVoice"></select></label>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn sm" id="sSaySys">试听系统声音</button>
+        <button class="btn sm" id="sSayDS">试听 DeepSeek 女声</button>
+        <button class="btn sm" id="sSayDSM">试听 DeepSeek 男声</button>
+      </div>
+      <div id="sTtsOut" style="min-height:20px"><small></small></div>
+      <hr>
+      <p><small><b>语音输入自检</b>：首次会请求麦克风权限。说完自动停止/识别，不需要一直按着。</small></p>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn sm" id="sAsrBrowser" ${SR.browserOK ? '' : 'disabled'}>测试浏览器识别</button>
+        <button class="btn sm" id="sAsrDS" ${(settings.key && navigator.mediaDevices) ? '' : 'disabled'}>测试 DeepSeek 识别</button>
+        <button class="btn sm ghost" id="sRecTest" ${navigator.mediaDevices ? '' : 'disabled'}>测试麦克风录音</button>
+      </div>
+      <div id="sAsrOut" style="min-height:20px"><small></small></div>
+      <div id="sRecOut" style="min-height:20px"><small></small></div>
+      <p><small>系统声音和浏览器识别的效果取决于手机系统/浏览器；不稳就切到 DeepSeek。DeepSeek 识别/朗读会按用量产生少量 API 费用。</small></p>
     </div>
+
     <div class="card">
-      <h3>数据备份 / 换设备</h3>
-      <p><small>不管你走哪条网络方案，这两个按钮都能救你：导出一份 JSON，任何设备导回去就行。导入是<b>按条目合并</b>，不会把你现在的记录冲掉。</small></p>
+      <h3>数据与备份</h3>
+      <p><small>${hosted
+        ? '当前是线上 PWA：学习数据全部保存在这台手机的浏览器里，不依赖电脑。换手机/清浏览器数据前请导出备份。'
+        : '当前是通过本机/局域网服务打开：学习数据会同时写入电脑的 data/progress.json；PWA 托管版的数据则只在本机。'}</small></p>
       <div class="row">
         <button class="btn sm" id="sExport">导出备份 JSON</button>
         <button class="btn sm ghost" id="sImport">导入备份</button>
+        <button class="btn sm ghost" data-go="feedback">打开意见反馈本</button>
         <input type="file" id="sFile" accept="application/json,.json" class="hidden">
+      </div>
+      <p style="margin-top:8px"><small>导入是<b>按条目合并</b>，不会把手机现有记录冲掉。意见反馈也会随备份一起导出。</small></p>
+    </div>
+
+    <div class="card">
+      <h3>手机使用 / 安装到桌面</h3>
+      <p><small><b>华为浏览器：</b>打开本页 → 菜单（右下角 <b>∷</b>）→ <b>添加至</b> → <b>桌面</b>。不同系统版本菜单名称可能略有差异。<br>
+      桌面图标是否以独立窗口打开由浏览器决定；如果打开后仍带地址栏/底栏，功能不受影响。</small></p>
+      <div class="row">
+        <button class="btn sm" id="sInstall" ${deferredInstallPrompt ? '' : 'disabled'}>安装到桌面</button>
+        <button class="btn sm ghost" id="sReload">刷新页面</button>
+        <span class="pill ${standalone ? 'ok' : ''}">${standalone ? '当前独立窗口' : '当前浏览器窗口'}</span>
       </div>
     </div>
 
     <div class="card">
       <h3>环境自检</h3>
       <table><tbody>
-        <tr><td style="color:var(--dim)">数据同步</td><td><span id="syncBadge"></span></td></tr>
-        <tr><td style="color:var(--dim)">朗读 TTS</td><td>${window.speechSynthesis ? '<span class="pill ok">可用</span>' : '<span class="pill bad">不可用</span>'} ${TTS.voices.length ? '<small>' + TTS.voices.length + ' 个英文声音</small>' : '<small style="color:var(--bad)">没检测到英文声音，去手机设置里装一个英语 TTS</small>'}</td></tr>
-        <tr><td style="color:var(--dim)">语音识别</td><td>${SR.ok ? '<span class="pill ok">可用</span>' : '<span class="pill bad">不可用</span>'}</td></tr>
-        <tr><td style="color:var(--dim)">录音</td><td>${navigator.mediaDevices ? '<span class="pill ok">可用</span>' : '<span class="pill bad">不可用</span>'}</td></tr>
-        <tr><td style="color:var(--dim)">页面地址</td><td>${location.protocol === 'file:' ? '<span class="pill warn">file:// 直接打开</span> <small>改用 启动.cmd</small>' : '<span class="pill ok">' + esc(location.host) + '</span>'}</td></tr>
+        <tr><td style="color:var(--dim)">数据存储</td><td><span id="syncBadge"></span></td></tr>
+        <tr><td style="color:var(--dim)">页面</td><td>${location.protocol === 'file:' ? '<span class="pill warn">file://</span>' : '<span class="pill ok">' + esc(location.host) + '</span>'}</td></tr>
+        <tr><td style="color:var(--dim)">系统朗读 TTS</td><td>${window.speechSynthesis ? '<span class="pill ok">可用</span>' : '<span class="pill bad">不可用</span>'} ${TTS.voices.length ? '<small>' + TTS.voices.length + ' 个声音</small>' : '<small style="color:var(--bad)">没检测到英文声音</small>'}</td></tr>
+        <tr><td style="color:var(--dim)">DeepSeek 朗读</td><td>${settings.key ? '<span class="pill ok">已配置 Key</span>' : '<span class="pill warn">未配置 Key</span>'}</td></tr>
+        <tr><td style="color:var(--dim)">浏览器语音识别</td><td>${SR.browserOK ? '<span class="pill ok">支持</span>' : '<span class="pill bad">不支持</span>'}</td></tr>
+        <tr><td style="color:var(--dim)">DeepSeek 语音识别</td><td>${settings.key && navigator.mediaDevices ? '<span class="pill ok">可用</span>' : '<span class="pill warn">需要 Key + 麦克风</span>'}</td></tr>
+        <tr><td style="color:var(--dim)">麦克风 / 录音</td><td>${canRecord ? '<span class="pill ok">API 可用</span>' : '<span class="pill bad">API 不可用</span>'}</td></tr>
+        <tr><td style="color:var(--dim)">Service Worker</td><td>${swReady ? '<span class="pill ok">支持</span>' : '<span class="pill warn">不支持</span>'}</td></tr>
       </tbody></table>
-      <div class="row" style="margin-top:10px">
-        <button class="btn sm" id="sWarm">测试声音</button>
-        <button class="btn sm ghost" id="sPush">立刻同步一次</button>
-      </div>
-      <p style="margin-top:10px"><small><b>手机上用：</b>先双击 <b>启动.cmd</b>，那个黑窗口会打印一行 <code>手机打开：http://192.168.x.x:8787/</code>，在手机上照抄这个地址。<b>手机和电脑必须同一个 WiFi。</b><br>
-      手机上的 <b>麦克风和语音识别用不了</b>（http 局域网不是安全上下文），但精读、说、速记、测评全部正常——这些本来就不需要麦克风。</small></p>
+      <p style="margin-top:10px"><small>手机建议用 <b>HTTPS 地址</b> 打开，麦克风和离线缓存才可用。本地电脑版仍可用 <b>启动.cmd</b>（Windows）打开。</small></p>
     </div>`;
 
   const sel = $('#sVoice');
   const fill = () => {
-    sel.innerHTML = TTS.voices.map(v => `<option value="${esc(v.voiceURI)}" ${TTS.picked && v.voiceURI === TTS.picked.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option>没有检测到英文声音</option>';
+    sel.innerHTML = TTS.voices.map(v => `<option value="${esc(v.voiceURI)}" ${TTS.picked && v.voiceURI === TTS.picked.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option value="">没有检测到英文声音</option>';
   };
   fill();
   document.addEventListener('voices', fill, { once: true });
 
   $('#sRate').oninput = e => { settings.rate = +e.target.value; $('#rateVal').textContent = settings.rate.toFixed(2); };
+  $('#sRate').onchange = () => { try { store.set('settings', settings); } catch (e) {} };
   updateSyncBadge();
-  $('#sSay').onclick = () => TTS.speak("So just to confirm — you need the first batch in store by the first week of March.");
-  const warm = $('#sWarm');
-  if (warm) warm.onclick = () => { updateSyncBadge(); TTS.speak("So just to confirm — you need the first batch in store by March."); };
+
+  function applyForm(persist) {
+    const old = Object.assign({}, settings);
+    settings.baseUrl = ($('#sBase').value || '').trim() || DEFAULTS.baseUrl;
+    settings.model = ($('#sModel').value || '').trim() || DEFAULTS.model;
+    settings.key = ($('#sKey').value || '').trim();
+    settings.voiceURI = sel.value || '';
+    settings.ttsEngine = $('#sTts').value || 'auto';
+    settings.asrEngine = $('#sAsr').value || 'auto';
+    settings.rate = Number($('#sRate').value) || 1;
+    TTS.picked = TTS.voices.find(v => v.voiceURI === settings.voiceURI) || TTS.pickBest();
+    if (persist) store.set('settings', settings);
+    return old;
+  }
+
+  $('#sSave').onclick = () => { applyForm(true); toast('已保存'); };
+  $('#sTest').onclick = async () => {
+    $('#sTestOut').innerHTML = '<small>测试中…</small>';
+    const bak = applyForm(false);
+    try {
+      const r = await llm([{ role: 'user', content: 'Reply with exactly: OK' }], { max_tokens: 10, temperature: 0 });
+      store.set('settings', settings);
+      $('#sTestOut').innerHTML = `<small style="color:var(--ok)">通了：${esc(r.trim().slice(0, 40))} · 已保存</small>`;
+    } catch (e) {
+      Object.assign(settings, bak);
+      $('#sTestOut').innerHTML = `<small style="color:var(--bad)">${esc(e.message)}</small>`;
+    }
+  };
+
+  const say = (engine, alt) => async () => {
+    applyForm(false);
+    const out = $('#sTtsOut');
+    out.innerHTML = '<small>合成/播放中…</small>';
+    const how = await TTS.speak('So just to confirm — you need the first batch in store by the first week of March.', { engine, alt, quiet: true });
+    const label = engine === 'system' ? '系统声音' : (alt ? 'DeepSeek 男声 tide' : 'DeepSeek 女声 stella');
+    out.innerHTML = how === 'end'
+      ? `<small style="color:var(--ok)">${label} 播放完成</small>`
+      : `<small style="color:var(--bad)">${label} 播放失败（${how || 'error'}）——检查 Key/余额/网络，或换另一个引擎</small>`;
+  };
+  $('#sSaySys').onclick = say('system', false);
+  $('#sSayDS').onclick = say('deepseek', false);
+  $('#sSayDSM').onclick = say('deepseek', true);
+
+  const testAsr = engine => {
+    const out = $('#sAsrOut');
+    if (engine === 'browser' && !SR.browserOK) { out.innerHTML = '<small style="color:var(--bad)">浏览器不支持 Web Speech 识别</small>'; return; }
+    if (engine === 'deepseek' && !settings.key) { out.innerHTML = '<small style="color:var(--bad)">请先填写并保存 DeepSeek Key</small>'; return; }
+    applyForm(true);
+    out.innerHTML = '<small>开始录音…请说一句英文（约 6 秒后自动停止）</small>';
+    SR.start({
+      engine,
+      onStatus: s => { out.innerHTML = `<small>${esc(s)}</small>`; },
+      onInterim: t => { if (t) out.innerHTML = `<small>${esc(t)}</small>`; },
+      onEnd: txt => { out.innerHTML = txt ? `<small style="color:var(--ok)">识别结果：${esc(txt)}</small>` : '<small style="color:var(--warn)">没有识别到内容</small>'; },
+      onError: e => { out.innerHTML = `<small style="color:var(--bad)">识别失败：${esc(e)}</small>`; },
+    });
+    setTimeout(() => { if (SR.listening) SR.stop(); }, 6000);
+  };
+  $('#sAsrBrowser').onclick = () => testAsr('browser');
+  $('#sAsrDS').onclick = () => testAsr('deepseek');
+
+  $('#sRecTest').onclick = async () => {
+    const out = $('#sRecOut');
+    out.innerHTML = '<small>录音中…（3 秒）</small>';
+    try {
+      if (SR.listening) SR.cancel();
+      await Rec.start();
+      setTimeout(async () => {
+        try {
+          const r = await Rec.stop();
+          const kb = r && r.blob ? (r.blob.size / 1024).toFixed(0) : 0;
+          out.innerHTML = kb ? `<small style="color:var(--ok)">录音成功：${kb} KB，时长 ${((r.ms || 0) / 1000).toFixed(1)} 秒</small>` : '<small style="color:var(--warn)">没有录到声音</small>';
+        } catch (e) { out.innerHTML = `<small style="color:var(--bad)">录音失败：${esc(e.message || e)}</small>`; }
+      }, 3000);
+    } catch (e) {
+      out.innerHTML = `<small style="color:var(--bad)">无法录音：${esc(e.message || e)}（需要 HTTPS 与麦克风权限）</small>`;
+    }
+  };
+
   const pushBtn = $('#sPush');
-  if (pushBtn) pushBtn.onclick = () => { pushState().then(() => toast(syncState === 'ok' ? '已写入 data/progress.json' : '同步失败，检查那个黑窗口还在不在')); };
+  if (pushBtn) pushBtn.onclick = () => { pushState().then(() => toast(syncState === 'ok' ? '已写入 data/progress.json' : '同步失败，检查本机服务是否还在')); };
+  const warm = $('#sWarm');
+  if (warm) warm.onclick = () => TTS.speak('So just to confirm — you need the first batch in store by March.');
 
   const ex = $('#sExport');
   if (ex) ex.onclick = () => {
-    const blob = new Blob([JSON.stringify(snapshotState(), null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'en90-backup-' + todayKey() + '.json';
-    a.click();
-    toast('已导出');
+    downloadTextFile('en90-backup-' + todayKey() + '.json', JSON.stringify(snapshotState(), null, 2), 'application/json;charset=utf-8');
+    toast('已导出备份');
   };
   const im = $('#sImport'), fi = $('#sFile');
   if (im && fi) {
@@ -3205,18 +3890,24 @@ function renderSetup() {
       rd.onload = () => {
         try {
           const j = JSON.parse(rd.result);
-          const cur = snapshotState();
+          const cur0 = snapshotState();
           const pick = (a, b) => Object.assign({}, a || {}, b || {});
-          store.set('logs', pick(j.logs, cur.logs));
-          store.set('review', pick(j.review, cur.review));
-          store.set('vocab', pick(j.vocab, cur.vocab));
-          store.set('gloss', pick(j.gloss, cur.gloss));
-          store.set('words', pick(j.words, cur.words));
-          store.set('seen', pick(j.seen, cur.seen));
-          const aA = j.assess, bA = cur.assess;
+          store.set('logs', pick(j.logs, cur0.logs));
+          store.set('review', pick(j.review, cur0.review));
+          store.set('vocab', pick(j.vocab, cur0.vocab));
+          store.set('gloss', pick(j.gloss, cur0.gloss));
+          store.set('words', pick(j.words, cur0.words));
+          store.set('seen', pick(j.seen, cur0.seen));
+          if (Array.isArray(j.feedback)) {
+            const merged = j.feedback.concat(feedbackList()).filter((x, idx, arr) => x && arr.findIndex(y => y && y.id === x.id) === idx);
+            store.set('feedback', merged);
+          }
+          const aA = j.assess, bA = cur0.assess;
           if (aA && bA) store.set('assess', (aA.at || '') > (bA.at || '') ? aA : bA);
           else if (aA || bA) store.set('assess', aA || bA);
           if (j.settings && j.settings.level != null && settings.level == null) settings.level = j.settings.level;
+          if (j.settings && j.settings.mode) settings.mode = j.settings.mode;
+          store.set('settings', settings);
           store.set('syncAt', new Date().toISOString());
           toast('已合并导入'); nav('setup');
         } catch (e) { toast('导入失败：文件不是有效 JSON'); }
@@ -3225,29 +3916,38 @@ function renderSetup() {
       fi.value = '';
     };
   }
-  $('#sSave').onclick = () => {
-    settings.baseUrl = $('#sBase').value.trim() || DEFAULTS.baseUrl;
-    settings.model = $('#sModel').value.trim() || DEFAULTS.model;
-    settings.key = $('#sKey').value.trim();
-    settings.voiceURI = sel.value || '';
-    TTS.picked = TTS.voices.find(v => v.voiceURI === settings.voiceURI) || TTS.pickBest();
-    store.set('settings', settings);
-    toast('已保存');
-  };
-  $('#sTest').onclick = async () => {
-    $('#sTestOut').innerHTML = '<small>测试中…</small>';
-    const bak = { baseUrl: settings.baseUrl, model: settings.model, key: settings.key };
-    settings.baseUrl = $('#sBase').value.trim(); settings.model = $('#sModel').value.trim(); settings.key = $('#sKey').value.trim(); settings.voiceURI = sel.value || '';
-    try {
-      const r = await llm([{ role: 'user', content: 'Reply with exactly: OK' }], { max_tokens: 10, temperature: 0 });
-      $('#sTestOut').innerHTML = `<small style="color:var(--ok)">通了：${esc(r.trim().slice(0, 40))} · 已自动保存</small>`;
-      TTS.picked = TTS.voices.find(v => v.voiceURI === settings.voiceURI) || TTS.picked;
-      store.set('settings', settings);   // 测试成功就落盘，免得多点一次「保存」白干
-    } catch (e) {
-      $('#sTestOut').innerHTML = `<small style="color:var(--bad)">${esc(e.message)}</small>`;
-      Object.assign(settings, bak);
+
+  const inst = $('#sInstall');
+  if (inst) inst.onclick = async () => {
+    if (deferredInstallPrompt) {
+      try { deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice; deferredInstallPrompt = null; renderSetup(); }
+      catch (e) { toast('安装提示失败，请用浏览器菜单添加到桌面'); }
+    } else {
+      toast('请用浏览器菜单 → 添加至 → 桌面');
     }
   };
+  const rel = $('#sReload');
+  if (rel) rel.onclick = () => location.reload();
+}
+
+/* ==================== PWA 启动 ==================== */
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const b = $('#sInstall');
+  if (b) b.disabled = false;
+});
+
+async function initPWA() {
+  if ('serviceWorker' in navigator) {
+    try {
+      await navigator.serviceWorker.register('./sw.js', { scope: './' });
+    } catch (e) {
+      console.warn('SW 注册失败（可能是 http 非安全上下文）', e);
+    }
+  }
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
 }
 
 /* ==================== 启动 ==================== */
@@ -3256,10 +3956,16 @@ window.addEventListener('load', async () => {
   installWarmup();
   const h0 = (location.hash || '').replace('#', '');
   nav(h0 in VIEWS ? h0 : 'today');
-  await pullState();
-  syncReady = true;
+  if (isLocalSyncHost()) {
+    await pullState();
+    syncReady = true;
+  } else {
+    syncState = location.protocol === 'file:' ? 'file' : 'local';
+    syncReady = false;
+  }
   const h1 = (location.hash || '').replace('#', '');
   nav(h1 in VIEWS ? h1 : 'today');
   updateSyncBadge();
-  window.addEventListener('beforeunload', () => { TTS.cancel(); Rec.stop(true); SR.stop(); });
+  initPWA();
+  window.addEventListener('beforeunload', () => { TTS.cancel(); Rec.stop(true); SR.cancel(); });
 });
