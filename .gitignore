@@ -1,5 +1,6 @@
-﻿data/
+data/
 restore-words.json
+seed-*.json
 app.backup-*.js
 *.backup-*.js
 .DS_Store
