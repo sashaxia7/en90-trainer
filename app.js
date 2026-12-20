@@ -1347,7 +1347,15 @@ function drillA() {
   const n = mode().blocks;
   const lv = settings.level;
   let pool, thr, srcName;
-  if (lv === 0) {
+  // 素材池：优先用「已经精读过的 60 句」——他读懂了才能练速度；没有则退回档位材料
+  const gg = glossGet();
+  const studied = [];
+  DATA.listen.forEach(g => g.items.forEach(it => { if ((gg[it[0]] || 0) >= 1) studied.push({ en: it[0], zh: it[1] }); }));
+  if (studied.length >= 8) {
+    pool = studied;
+    thr = (DATA.tiers[Math.min(Math.max((lv || 1) - 1, 0), 3)] || DATA.tiers[0]).thr;
+    srcName = '已精读过的句子 ' + studied.length + ' 句 · 门槛 ' + (thr / 1000).toFixed(1) + ' 秒';
+  } else if (lv === 0) {
     pool = DATA.preheat.map(p => ({ en: p[0], zh: p[1] }));
     thr = 4500;
     srcName = '预热词块 · 36 个售前最小砖块（连 T1 都卡，先接这条线）';
@@ -1369,11 +1377,11 @@ function drillA() {
     thr = t.thr;
     srcName = 'T1 · 还没体检，先用最浅这一档';
   }
-const blocks = [];
+  const blocks = [];
   const due = (lv === 0) ? [] : reviewDue(Math.min(4, Math.floor(n / 3)));
   due.forEach(d => blocks.push({ en: d.en, zh: d.zh, rv: true }));
   const fill = Math.max(0, n - blocks.length);
-  for (let k = 0; k < fill; k++) blocks.push(pool[(k + aRound) % pool.length]);
+  leastSeen(pool, fill).forEach(b => blocks.push(b));
   aRound++;
   if (due.length) srcName += ' · 前 ' + due.length + ' 条是卡点本到期的';
   let i = -1, marks = [], times = [], t0 = 0, timer = null, running = false;
@@ -1455,6 +1463,7 @@ const blocks = [];
     const stuck = marks.filter(m => m.stuck);
 
     bumpCount('a');
+    seenTouch(blocks);
     markDone('a', { a: { rate, instant, total: blocks.length, median, totalSec: Math.round(totalSec), stuck: stuck.map(s => s.en), level: settings.level, thr } });
     reviewAdd(stuck.map(s => ({ en: s.en, zh: s.zh })));   // 卡点自动进复习队列
 
@@ -2469,6 +2478,14 @@ function wordAdd(w, sent) {
 function wordHas(w) { return !!wordsGet()[String(w).toLowerCase()]; }
 function wordDel(w) { const d = wordsGet(); delete d[String(w).toLowerCase()]; store.set('words', d); }
 function enToZh(sent) { for (const g of DATA.listen) for (const it of g.items) if (it[0] === sent) return it[1]; return ''; }
+/** 单词的中文释义：先查词典，再退回它所在句子的中文 */
+function wordZh(w, sent) {
+  const m = (DATA.wordZh || {})[String(w || '').toLowerCase()];
+  if (m) return m;
+  const p = (DATA.preheat || []).find(x => x[0].toLowerCase() === String(w || '').toLowerCase());
+  if (p) return p[1];
+  return enToZh(sent || '');
+}
 function wordsDue() { const d = wordsGet(), t = todayKey(); return Object.keys(d).filter(k => !d[k].due || d[k].due <= t); }
 const WORD_IV = [1, 2, 4, 7, 15, 30, 60];
 function wordGrade(k, ok) {
@@ -2496,9 +2513,10 @@ function renderWords() {
       </div>
     </div>
     ${keys.length ? `<div class="card"><table><tbody>
-      ${keys.map(k => { const it = d[k]; return `<tr>
-        <td style="width:26%"><button class="btn sm" data-say="${esc(k)}" style="font-family:var(--mono)">${esc(k)}</button></td>
-        <td style="width:44%;color:var(--dim);font-size:12.5px">${esc(it.sent || '')}</td>
+      ${keys.map(k => { const it = d[k]; const m = wordZh(it.w || k, it.sent); return `<tr>
+        <td style="width:22%"><button class="btn sm" data-say="${esc(k)}" style="font-family:var(--mono)">${esc(k)}</button></td>
+        <td style="width:26%;color:var(--fg);font-size:13px">${esc(m || '—')}</td>
+        <td style="width:34%;color:var(--dim);font-size:12.5px">${esc(it.sent || '')}</td>
         <td class="num"><span class="pill">${esc(it.add)}</span><button class="btn sm ghost" data-del="${esc(k)}">删</button></td>
       </tr>`; }).join('')}
     </tbody></table></div>` : `<div class="card"><p><small>还没有词。在「精读」里点一个词，就能加进来。</small></p></div>`}`;
@@ -2568,7 +2586,11 @@ function drillV() {
       wordGrade(k, good);
       if (good) ok++; else bad++;
       const after = $('#vAfter'); after.classList.remove('hidden');
-      after.innerHTML = `<div class="${good ? 'okbox' : 'warnbox'}"><b>${esc(it.w)}</b> —— ${esc(it.sent || '')}</div>
+      const meaning = wordZh(it.w, it.sent);
+      after.innerHTML = `<div class="${good ? 'okbox' : 'warnbox'}">
+          <b>${esc(it.w)}</b>${meaning ? ' —— ' + esc(meaning) : ''}
+          ${it.sent ? `<div style="margin-top:6px;color:var(--dim);font-size:13px">${esc(it.sent)}</div>` : ''}
+        </div>
         <div class="keys" style="margin-top:10px"><button class="btn primary" id="vNext">下一个</button></div>`;
       $('#vNext').onclick = () => { i++; render(); };
       if (!good) TTS.speak(it.w, { rate: 0.9 });

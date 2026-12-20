@@ -6,6 +6,26 @@
 
 const DATA = {
 
+/* 单词中文释义（生词本复习用）。键一律小写。 */
+wordZh: {
+ 'lead':'交期（lead time）', 'pull':'提前（pull in）', 'freight':'运费', 'compliant':'符合（标准）',
+ 'drift':'漂移', 'field':'现场的', 'territory':'区域 / 地盘', 'handles':'负责 / 处理',
+ 'budget':'预算', 'price':'价格', 'competitor':'竞争对手', 'quoted':'报了价',
+ 'commit':'承诺', 'volume':'量 / 订货量', 'cost-down':'降本', 'pilot':'试产',
+ 'margin':'毛利', 'confirm':'确认', 'schedule':'排期 / 排产', 'slip':'延误 / 滑期',
+ 'past':'过了（时间）', 'firm':'确定的 / 铁的', 'line':'产线', 'ex-works':'出厂价',
+ 'landed':'到岸的', 'fcc':'美国 FCC 认证', 'ce':'欧盟 CE 认证', 'claim':'宣称',
+ 'cleared':'过审', 'owns':'归谁 / 拥有', 'certification':'认证', 'retest':'重测',
+ 'flagged':'标记 / 提出（问题）', 'legal':'法务的 / 合法的', 'labeling':'标签', 'path':'路径',
+ 'fails':'失败 / 没过', 'ship':'发货', 'moq':'最小起订量', 'mix':'混 / 混色',
+ 'order':'订单', 'units':'台 / 件', 'below':'低于', 'tooling':'开模 / 模具',
+ 'refundable':'可退还', 'allocate':'分配 / 预留', 'capacity':'产能', 'quote':'报价',
+ 'yield':'良率', 'accurate':'准确的', 'tracking':'追踪 / 监测', 'work':'起作用 / 行得通',
+ 'life':'寿命（电池续航）', 'handle':'处理', 'returns':'退货', 'firmware':'固件',
+ 'spec':'规格', 'failure':'故障', 'protect':'保护', 'channel':'渠道',
+ 'policy':'政策', 'exclusivity':'独家权', 'region':'区域', 'after-sales':'售后',
+},
+
 listen: [
  { g:'价格与预算', items:[
   ["that's way above our budget","这远超我们的预算"],
