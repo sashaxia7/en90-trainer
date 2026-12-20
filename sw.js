@@ -1,9 +1,9 @@
-﻿/* EN90 service worker
+/* EN90 service worker
    - 在线优先，失败才回退缓存（用户本来就有 5G/WiFi；曲线保证更新及时）
    - 只处理同源静态资源；DeepSeek API 请求不经过这里
    - TTS 音频缓存使用单独缓存名，不随 shell 版本删除
 */
-const SHELL_VERSION = 'en90-shell-v2';
+const SHELL_VERSION = 'en90-shell-v3';
 const CORE = [
   './',
   './index.html',

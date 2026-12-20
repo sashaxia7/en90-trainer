@@ -10,7 +10,7 @@
 /* ==================== 基础 ==================== */
 const $  = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 const DAY1 = '2026-12-14';
 const DAY_MS = 86400000;
 
