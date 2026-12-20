@@ -215,8 +215,9 @@ const TTS = {
     const hasDS = !!settings.key;
     if (pref === 'system') return ['system'];
     if (pref === 'deepseek') return ['deepseek'];
-    if (hasSys && this.voices.length) return hasDS ? ['system', 'deepseek'] : ['system'];
+    // auto：有 Key 就优先 DeepSeek（手机自带 TTS 往往机械、不好听），失败再回退系统
     if (hasDS) return hasSys ? ['deepseek', 'system'] : ['deepseek'];
+    if (hasSys && this.voices.length) return ['system'];
     return ['system'];
   },
   stopSystem() { try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} },
@@ -361,6 +362,14 @@ const TTS = {
 };
 
 /* ==================== 语音识别 ==================== */
+function srErrText(e) {
+  const s = String(e || '');
+  if (s === 'not-allowed' || s === 'service-not-allowed') return '浏览器语音识别被拦截（' + s + '）。请在设置把「语音输入引擎」切到「自动」或「DeepSeek」';
+  if (s === 'audio-capture') return '没有检测到麦克风';
+  if (s === 'network') return '系统语音识别网络错误；可改用 DeepSeek';
+  return s;
+}
+
 /** 把 Float32 单声道 PCM 编码为 DeepSeek ASR 接受的 16-bit WAV */
 function encodeWav(chunks, length, rate) {
   const samples = Math.min(length, Math.floor(rate * 120));
@@ -400,10 +409,13 @@ const SR = {
   },
   engine(opt) {
     const pref = (opt && opt.engine) || settings.asrEngine || 'auto';
+    const canDS = !!(settings.key && navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+      && (window.AudioContext || window.webkitAudioContext));
     if (pref === 'browser') return this.browserOK ? 'browser' : null;
-    if (pref === 'deepseek') return (settings.key && navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext)) ? 'deepseek' : null;
+    if (pref === 'deepseek') return canDS ? 'deepseek' : null;
+    // auto：优先 DeepSeek，避免华为浏览器 SpeechRecognition 返回 not-allowed 的问题
+    if (canDS) return 'deepseek';
     if (this.browserOK) return 'browser';
-    if (settings.key && navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext)) return 'deepseek';
     return null;
   },
   start(opt) {
@@ -752,7 +764,9 @@ document.addEventListener('click', e => {
   if (g) nav(g.dataset.go);
 });
 window.addEventListener('hashchange', () => {
-  const h = (location.hash || '').replace('#', '');
+  const raw = location.hash || '';
+  if (raw.startsWith('#import=')) { consumeImportLink(); return; }
+  const h = raw.replace('#', '');
   if (h && h !== currentView && (h in VIEWS)) nav(h);
 });
 
@@ -1107,6 +1121,10 @@ function renderToday() {
     </div>
   </div>
 
+  ${(Object.keys(wordsGet()).length + Object.keys(glossGet()).length + Object.keys(store.get('logs', {})).length + Object.keys(store.get('vocab', {})).length) === 0
+    ? `<div class="warnbox" style="margin-bottom:12px">这台手机还没有学习记录。<button class="btn sm primary" data-go="setup" style="margin-left:6px">导入电脑进度</button></div>`
+    : ''}
+
   <div class="card hi" style="border-color:#2a4a6b">
     <div class="row between" style="margin-bottom:8px">
       <h3 style="margin:0">今日目标</h3>
@@ -1249,7 +1267,7 @@ function renderToday() {
   <div class="card tight" style="border-color:#2f4a6d">
     <div class="row between">
       <div>
-        <small><b>精读验收</b> —— 12 题，只看英文选意思，自动判分。</small>
+        <small><b>精读验收</b> —— 12 题，看/听英文选意思，自动判分。</small>
         <div><small style="color:var(--dim)">通过线 10/12。这是检验"读懂没读懂"的硬指标，不靠自评。</small></div>
       </div>
       <button class="btn sm primary" data-drill="t">开始</button>
@@ -2201,7 +2219,7 @@ function drillS() {
           toast(rec ? '已保存（日志页可看）' : '没保存到，请再试');
         }
       },
-      onError: e => { micIdle(); toast('识别失败：' + e); },
+      onError: e => { micIdle(); toast('识别失败：' + srErrText(e)); },
     });
   };
   $('#sSaveMine').onclick = () => {
@@ -2845,7 +2863,7 @@ function drillT() {
     return { en: q.en, opts, a: opts.indexOf(q.zh) };
   });
   let i = 0, hit = 0;
-  const body = drillShell('精读验收', '只给英文，选意思。通过线 10 / 12');
+  const body = drillShell('精读验收', '可听英文，选意思。通过线 10 / 12');
   function render() {
     if (i >= qs.length) return finish();
     const q = qs[i];
@@ -2854,7 +2872,11 @@ function drillT() {
       <div class="bar" style="margin-bottom:14px"><i style="width:${i / qs.length * 100}%"></i></div>
       <div class="stage" style="min-height:120px"><div class="en" style="font-size:20px">${esc(q.en)}</div>
       <div class="hint">这句是什么意思？</div></div>
+      <div class="row" style="justify-content:center;margin-top:10px">
+        <button class="btn sm ghost" id="tSay">🔊 读这句</button>
+      </div>
       <div class="grid" style="margin-top:12px" id="tOpts"></div></div>`;
+    $('#tSay').onclick = () => TTS.speak(q.en, { rate: settings.rate });
     $('#tOpts').innerHTML = q.opts.map((o, k) => `<button class="btn" data-k="${k}" style="text-align:left">${esc(o)}</button>`).join('');
     $$('#tOpts [data-k]').forEach(b => b.onclick = () => {
       if (+b.dataset.k === q.a) hit++;
@@ -2862,6 +2884,7 @@ function drillT() {
       b.style.borderColor = (+b.dataset.k === q.a) ? 'var(--ok)' : 'var(--bad)';
       setTimeout(() => { i++; render(); }, 320);
     });
+    TTS.speak(q.en, { rate: settings.rate });
   }
   function finish() {
     const pass = hit >= 10;
@@ -3401,7 +3424,7 @@ function startTalk() {
       talking = false;
       talkLabel('点一下开始说（或按住空格）');
       const i = $('#interim'); if (i) i.textContent = '';
-      toast('识别失败：' + e);
+      toast('识别失败：' + srErrText(e));
     },
   });
 }
@@ -3708,6 +3731,63 @@ function renderLog() {
 }
 
 /* ==================== 设置 ==================== */
+/** 合并一份备份（文件或云端种子）到本机，返回合并后的数量 */
+function mergeBackup(j) {
+  if (!j || typeof j !== 'object') throw new Error('备份格式不对');
+  const cur0 = snapshotState();
+  const pick = (a, b) => Object.assign({}, a || {}, b || {});
+  store.set('logs', pick(j.logs, cur0.logs));
+  store.set('review', pick(j.review, cur0.review));
+  store.set('vocab', pick(j.vocab, cur0.vocab));
+  store.set('gloss', pick(j.gloss, cur0.gloss));
+  store.set('words', pick(j.words, cur0.words));
+  store.set('seen', pick(j.seen, cur0.seen));
+  if (Array.isArray(j.feedback)) {
+    const merged = j.feedback.concat(feedbackList())
+      .filter((x, idx, arr) => x && arr.findIndex(y => y && y.id === x.id) === idx);
+    store.set('feedback', merged);
+  }
+  const aA = j.assess, bA = cur0.assess;
+  if (aA && bA) store.set('assess', (aA.at || '') > (bA.at || '') ? aA : bA);
+  else if (aA || bA) store.set('assess', aA || bA);
+  if (j.settings && j.settings.level != null && settings.level == null) settings.level = j.settings.level;
+  if (j.settings && j.settings.mode) settings.mode = j.settings.mode;
+  store.set('settings', settings);
+  store.set('syncAt', new Date().toISOString());
+  return {
+    words: Object.keys(wordsGet()).length,
+    review: Object.keys(reviewGet()).length,
+    gloss: Object.keys(glossGet()).length,
+    logs: Object.keys(store.get('logs', {})).length,
+    feedback: feedbackList().length,
+  };
+}
+
+function importUrlFromHash() {
+  const h = location.hash || '';
+  if (!h.startsWith('#import=')) return '';
+  try { return decodeURIComponent(h.slice(8)); } catch (e) { return ''; }
+}
+
+/** 支持 #import=<备份 JSON 的 HTTPS 链接> 一键迁移（用完即清 hash） */
+async function consumeImportLink() {
+  const url = importUrlFromHash();
+  if (!url) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!/^https:\/\//i.test(url)) { toast('导入链接必须是 HTTPS 地址'); return false; }
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const c = mergeBackup(await res.json());
+    toast('已导入电脑进度：生词 ' + c.words + ' · 日志 ' + c.logs + ' 天');
+    nav('today');
+    return true;
+  } catch (e) {
+    toast('链接导入失败：' + ((e && e.message) || e));
+    return false;
+  }
+}
+
 function renderSetup() {
   const v = $('#v-setup');
   const hosted = !isLocalSyncHost();
@@ -3715,12 +3795,12 @@ function renderSetup() {
   const standalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
   const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   const voiceOpts = [
-    ['auto', '自动（先手机系统声音，失败自动换 DeepSeek）'],
+    ['auto', '自动（优先 DeepSeek；没 Key 或失败时用手机系统声音）'],
     ['system', '手机系统声音'],
     ['deepseek', 'DeepSeek 朗读（stella / tide）'],
   ];
   const asrOpts = [
-    ['auto', '自动（浏览器支持就实时，否则 DeepSeek）'],
+    ['auto', '自动（优先 DeepSeek；没 Key 时用浏览器识别）'],
     ['browser', '浏览器实时语音识别'],
     ['deepseek', 'DeepSeek 语音识别（说完出整段文字）'],
   ];
@@ -3867,7 +3947,7 @@ function renderSetup() {
       onStatus: s => { out.innerHTML = `<small>${esc(s)}</small>`; },
       onInterim: t => { if (t) out.innerHTML = `<small>${esc(t)}</small>`; },
       onEnd: txt => { out.innerHTML = txt ? `<small style="color:var(--ok)">识别结果：${esc(txt)}</small>` : '<small style="color:var(--warn)">没有识别到内容</small>'; },
-      onError: e => { out.innerHTML = `<small style="color:var(--bad)">识别失败：${esc(e)}</small>`; },
+      onError: e => { out.innerHTML = `<small style="color:var(--bad)">识别失败：${esc(srErrText(e))}</small>`; },
     });
     setTimeout(() => { if (SR.listening) SR.stop(); }, 6000);
   };
@@ -3911,27 +3991,8 @@ function renderSetup() {
       const rd = new FileReader();
       rd.onload = () => {
         try {
-          const j = JSON.parse(rd.result);
-          const cur0 = snapshotState();
-          const pick = (a, b) => Object.assign({}, a || {}, b || {});
-          store.set('logs', pick(j.logs, cur0.logs));
-          store.set('review', pick(j.review, cur0.review));
-          store.set('vocab', pick(j.vocab, cur0.vocab));
-          store.set('gloss', pick(j.gloss, cur0.gloss));
-          store.set('words', pick(j.words, cur0.words));
-          store.set('seen', pick(j.seen, cur0.seen));
-          if (Array.isArray(j.feedback)) {
-            const merged = j.feedback.concat(feedbackList()).filter((x, idx, arr) => x && arr.findIndex(y => y && y.id === x.id) === idx);
-            store.set('feedback', merged);
-          }
-          const aA = j.assess, bA = cur0.assess;
-          if (aA && bA) store.set('assess', (aA.at || '') > (bA.at || '') ? aA : bA);
-          else if (aA || bA) store.set('assess', aA || bA);
-          if (j.settings && j.settings.level != null && settings.level == null) settings.level = j.settings.level;
-          if (j.settings && j.settings.mode) settings.mode = j.settings.mode;
-          store.set('settings', settings);
-          store.set('syncAt', new Date().toISOString());
-          toast('已合并导入'); nav('setup');
+          const c = mergeBackup(JSON.parse(rd.result));
+          toast('已合并导入：生词 ' + c.words + ' · 日志 ' + c.logs + ' 天'); nav('setup');
         } catch (e) { toast('导入失败：文件不是有效 JSON'); }
       };
       rd.readAsText(f);
@@ -3989,5 +4050,6 @@ window.addEventListener('load', async () => {
   nav(h1 in VIEWS ? h1 : 'today');
   updateSyncBadge();
   initPWA();
+  if (importUrlFromHash()) consumeImportLink();
   window.addEventListener('beforeunload', () => { TTS.cancel(); Rec.stop(true); SR.cancel(); });
 });
